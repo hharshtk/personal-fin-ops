@@ -25,14 +25,14 @@ If a change conflicts with an article, the article wins. If the article is wrong
           Domain core              ← pure TypeScript: types, rules, calculations, formatting
           packages/core
                      │
-          Storage
+          Storage                  ← Postgres, through packages/db (Drizzle)
 ```
 
 A client may also run the domain core itself, for instant display or offline use. The server's result is still the authoritative one.
 
-**The repository** is one npm-workspaces monorepo. `apps/web` is the Next.js web app and also serves `/api/v1`. `apps/mobile` is one Expo codebase that builds both the iOS and the Android app. `packages/core` is `@myfinancespace/core`, which both apps import.
+**The repository** is one npm-workspaces monorepo. `apps/web` is the Next.js web app and also serves `/api/v1`. `apps/mobile` is one Expo codebase that builds both the iOS and the Android app. `packages/core` is `@myfinancespace/core`, which both apps import. `packages/db` is `@myfinancespace/db`, the server-only storage layer: the Postgres schema, its migrations and the repositories the API will call.
 
-**Phase 1 (now):** there is no API and no storage. The web app calls the domain core directly, and fixtures stand in for storage. That is fine as long as every call is one that could become an API call without changing what it means. Some articles below only start to bind once the API exists, and they say so.
+**Phase 1 (now):** there is no API yet. The storage layer exists and holds the demonstration workspace, but no client reads it: the web app calls the domain core directly, and fixtures stand in for storage. That is fine as long as every call is one that could become an API call without changing what it means. Some articles below only start to bind once the API exists, and they say so.
 
 ---
 
@@ -173,10 +173,11 @@ Copy into the PR description, or have your agent go through it before finishing.
 - [ ] Works by touch at 360 pt wide, with nothing shown on hover only, and every shortcut has a visible equivalent (Art. 9)
 - [ ] No hard-coded colours or one-off sizes (Art. 10)
 - [ ] Any new preference is marked as account-level or device-level (Art. 11)
+- [ ] Schema changes are a new migration from `npm run db:generate`, never an edit to an applied one, and `npm run db:test` passes (Art. 5, Decision 4)
 
 ---
 
-## Where the code stands (23 Nov 2026)
+## Where the code stands (26 Nov 2026)
 
 **Already in line**
 
@@ -191,20 +192,24 @@ Copy into the PR description, or have your agent go through it before finishing.
 - Components contain no hard-coded hex colours, and tokens already have semantic names.
 - Colour, type and radius tokens live in [tokens.json](packages/tokens/tokens.json), which generates the web CSS and the app's values. `npm run typecheck` fails if the generated files are out of date. This closed G12.
 - Theme, density and rail state are stored per device.
+- The storage layer ([packages/db](packages/db/)) follows Article 6 from its first migration. Records have UUID ids, `created_at`, `updated_at` and soft-delete `deleted_at`. Money is stored in minor units, converted only by [money.ts](packages/core/src/money.ts). References between records can't cross users. Balances and bill statuses are computed, never stored. The demonstration workspace seeds into it and reads back identical to the fixtures, and its tests run on stock Postgres as well as Neon.
+- Bill status and "what counts as a payment" are core rules ([occurrences.ts](packages/core/src/occurrences.ts)) shared by the fixtures and the database.
+- New employee-equity plans, tranches, purchase dates and activity get UUIDv7 ids instead of a counter.
 
 **Gaps to close.** Fix each one the next time you touch that code. All must be closed before the first API endpoint ships.
 
 | # | Gap | Article | Where |
 |---|---|---|---|
-| G2 | Occurrence ids are built as `<commitmentId>@<date>`, and `entityName` reads the commitment back out with `split("@")`. | 6 | [ledger.ts:370](packages/core/src/data/ledger.ts#L370), [index.ts:545](packages/core/src/data/index.ts#L545) |
+| G2 | Occurrence ids are built as `<commitmentId>@<date>`, and `entityName` reads the commitment back out with `split("@")`. The database gives each bill a UUID; the fixtures and both apps still use the built ids. | 6 | [ledger.ts:370](packages/core/src/data/ledger.ts#L370), [index.ts:545](packages/core/src/data/index.ts#L545) |
 | G3 | A domain rule sits in a view: card statement status. | 2 | [CreditCards.tsx:41](apps/web/src/components/views/CreditCards.tsx#L41) |
 | G4 | Selectors are synchronous, read fixtures at module level, and default their input to the fixture ledger (`txns = TRANSACTIONS`). A real API is asynchronous and per user. Split them into pure calculations that take their data as arguments, plus a data-access layer that fetches that data. | 1, 3 | [data/index.ts](packages/core/src/data/index.ts) |
 | G5 | Views import fixture arrays such as `CARDS`, `OCCURRENCES`, `GOALS` and `AS_OF` through `@myfinancespace/core/data`. They need to read through queries instead. | 3 | most of `apps/web/src/components/views/` |
-| G6 | Money is a JavaScript float in rupees, and equity rounding uses `toFixed`. | 6 | [types.ts](packages/core/src/types.ts), [employee-equity.ts](packages/core/src/employee-equity.ts) |
+| G6 | Money is a JavaScript float in rupees inside the core, and equity rounding uses `toFixed`. Storage already holds minor units, and [money.ts](packages/core/src/money.ts) is the one conversion. | 6 | [types.ts](packages/core/src/types.ts), [employee-equity.ts](packages/core/src/employee-equity.ts) |
 | G8 | Policies, goals, assets, commitments and transactions have no URL of their own. `entityHref` falls back to the list page. The mobile app gives transactions and bills the addresses `/transactions/<id>` and `/calendar/<occurrence id>`, plus `/transactions/new`, `/transactions/<id>/edit` and a `/more` tab. The web app has none of those yet, so a link shared from the phone does not open on the web. | 8 | [index.ts:553](packages/core/src/data/index.ts#L553) |
-| G9 | Records have no `createdAt`, `updatedAt` or `deletedAt`, and session deletes are hard deletes. | 6, 7 | [types.ts](packages/core/src/types.ts), [state.tsx](apps/web/src/components/workspace/state.tsx) |
-| G10 | Account-level preferences live in session-only React state and have no profile to sync to. | 11 | [state.tsx:12-32](apps/web/src/components/workspace/state.tsx#L12-L32) |
+| G9 | Stored records have `created_at`, `updated_at` and `deleted_at`, but the domain types don't carry them yet, and session deletes in the apps are hard deletes. | 6, 7 | [types.ts](packages/core/src/types.ts), [state.tsx](apps/web/src/components/workspace/state.tsx) |
+| G10 | Account-level preferences live in session-only React state. Their type and defaults are now in the core ([preferences.ts](packages/core/src/preferences.ts)) and `user_preferences` stores them, but nothing syncs the two until the API exists. | 11 | [state.tsx](apps/web/src/components/workspace/state.tsx) |
 | G11 | `POST /api/v1/transcriptions` (voice input) and `GET /api/v1/ai-credits` have no auth and no OpenAPI description. Anyone who can reach a deployment can spend AI Gateway credits and the Groq allowance through the first, and read the gateway balance through the second. Until bearer auth exists, keep deployments behind Vercel Deployment Protection. Add both endpoints to the OpenAPI document when that document is created. | 4 | [transcriptions](apps/web/src/app/api/v1/transcriptions/route.ts), [ai-credits](apps/web/src/app/api/v1/ai-credits/route.ts) |
+| G13 | Some figures are entered, not computed: goal status, holdings' XIRR and day change, and the portfolio XIRR (13.4, hard-coded in `portfolioSummary`). The database stores the first three as given. Month flows before May 2026 (`PAST_FLOWS`) exist only in the fixtures. | 2, 6 | [index.ts](packages/core/src/data/index.ts), [schema.ts](packages/db/src/schema.ts) |
 
 ---
 
@@ -214,7 +219,8 @@ The articles above hold whichever way these go. Record each decision as an amend
 
 1. **Mobile stack: decided 23 Nov 2026, React Native with Expo.** One codebase in `apps/mobile/` builds the iOS and Android apps and runs `packages/core/` unchanged, which is why Article 1 exists. Its `android/` and `ios/` folders are generated from `apps/mobile/app.json` (`npm run mobile:native`) and are not committed.
 2. **Open: how money is represented inside the core.** The wire format is fixed by Article 6. Inside the core, values could stay floats in rupees with strict rounding, or become integers in paise. Decide before G6 is closed.
-3. **Open: where the backend lives.** It could be Route Handlers in this repository or a separate service. For now `apps/web` serves `/api/v1`. A separate service would become `apps/api` and import `packages/core`. Article 4 applies either way.
+3. **Open: where the backend lives.** It could be Route Handlers in this repository or a separate service. For now `apps/web` serves `/api/v1`. A separate service would become `apps/api` and import `packages/core` and `packages/db`. Article 4 applies either way.
+4. **Storage: decided 26 Nov 2026, Postgres through Drizzle ORM, with no provider lock-in.** `packages/db` holds the schema, the SQL migrations and the repositories. It talks to Postgres only through `drizzle-orm/node-postgres` and the standard `pg` driver, over a plain `DATABASE_URL`, and uses standard Postgres 14+ SQL with no extensions. Its lint rejects provider SDKs, and its tests run on an embedded stock Postgres (PGlite). Moving providers means changing the URL and copying the data. The first host is Neon in `aws-ap-southeast-1` (Singapore), the closest region Neon offers to India, on Postgres 17.
 
 ---
 
@@ -226,4 +232,5 @@ The articles above hold whichever way these go. Record each decision as an amend
 
 **Log**
 
+- **26 Nov 2026 · constitution: decide storage.** Decision 4 is made: Postgres through Drizzle, provider-neutral, first hosted on Neon. `packages/db` joins the layout, and the checklist gains a migration item. G2, G6, G9 and G10 are narrowed where the storage layer already meets the article, and G13 records figures that are entered rather than computed.
 - **23 Nov 2026 · constitution: decide Expo and adopt the monorepo layout.** Decision 1 is made (Expo). The repository became an npm-workspaces monorepo (`apps/web`, `apps/mobile`, `packages/core`), and the paths in this document follow it. Article 1's "can later move to `packages/core`" test became the enforced package boundary. G7 closed and G12 added.

@@ -1,7 +1,6 @@
 "use client";
 
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
-import type { NumberSystem } from "@myfinancespace/core/format";
 import type { EntityRef, EquityActivity, EquityMarketInput, EquityPlan, EquityPlanKind, Transaction } from "@myfinancespace/core/types";
 import { EQUITY_MARKET_INPUTS, EQUITY_PLANS, TRANSACTIONS } from "@myfinancespace/core/data";
 import { upsertEquityInput, upsertEquityPlan } from "@myfinancespace/core/employee-equity";
@@ -17,35 +16,14 @@ import {
   sessionTransactions,
   updateTransaction,
 } from "@myfinancespace/core/session-ledger";
-import { TRANSCRIPTION_DEFAULT_MODEL } from "@myfinancespace/core/transcription";
+import { DEFAULT_ACCOUNT_PREFERENCES, type AccountPreferences } from "@myfinancespace/core/preferences";
 
 /* ───────────── Preferences (session only) ───────────── */
 
-export interface Prefs {
-  numberSystem: NumberSystem;
-  compactFigures: boolean;
-  fyStartMonth: 1 | 4;
-  weekStart: 0 | 1;
-  billReminderDays: number;
-  budgetAlertAt: number;
-  defaultTxnPeriod: "month" | "90d" | "fy" | "all";
-  showPaise: boolean;
-  /** Account-level (Article 11): an AI Gateway model id from TRANSCRIPTION_MODELS. */
-  transcriptionModel: string;
-}
+/** Account-level preferences (Article 11). The type and the defaults live in the core. */
+export type Prefs = AccountPreferences;
 
-const DEFAULT_PREFS: Prefs = {
-  numberSystem: "indian",
-  compactFigures: true,
-  fyStartMonth: 4,
-  weekStart: 1,
-  billReminderDays: 7,
-  budgetAlertAt: 90,
-  defaultTxnPeriod: "month",
-  showPaise: false,
-  // The cheapest model, so a reset never costs more.
-  transcriptionModel: TRANSCRIPTION_DEFAULT_MODEL,
-};
+const DEFAULT_PREFS: Prefs = DEFAULT_ACCOUNT_PREFERENCES;
 
 interface PrefsCtx {
   prefs: Prefs;

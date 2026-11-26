@@ -35,6 +35,8 @@ export default defineConfig([
                 "@myfinancespace/web/*",
                 "@myfinancespace/mobile",
                 "@myfinancespace/mobile/*",
+                "@myfinancespace/db",
+                "@myfinancespace/db/*",
                 "node:*",
                 "fs",
                 "path",

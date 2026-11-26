@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
 import { EQUITY_MAX_AMOUNT, EQUITY_PRECISION } from "@myfinancespace/core/employee-equity";
+import { uuidv7 } from "@myfinancespace/core/ids";
 
-let equitySequence = 0;
+/** A UUIDv7 for a new plan, tranche, purchase date or activity record (Article 6). */
 export function newEquityId() {
-  equitySequence += 1;
-  return `manual-equity-${equitySequence}`;
+  return uuidv7(Date.now(), crypto.getRandomValues(new Uint8Array(10)));
 }
 
 export const fieldText = (data: FormData, name: string) => String(data.get(name) ?? "").trim();

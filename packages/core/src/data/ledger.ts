@@ -15,6 +15,7 @@ import type {
   TxnType,
 } from "../types";
 import { addDays, addMonths, daysInMonth, monthOf, parts } from "../format";
+import { occurrenceStatus } from "../occurrences";
 import { AS_OF, CARD_OPENING, CARDS, COMMITMENTS, DATA_START } from "./core";
 
 /* ── seeded PRNG ── */
@@ -361,11 +362,7 @@ export const OCCURRENCES: Occurrence[] = COMMITMENTS.flatMap((c) =>
     const mo = monthOf(date);
     const txn = TRANSACTIONS.find((t) => t.commitmentId === c.id && monthOf(t.date) === mo);
     const amount = txn ? Math.abs(txn.amount) : estimateFor(c, date);
-    let status: Occurrence["status"];
-    if (txn) status = "paid";
-    else if (date < AS_OF) status = "overdue";
-    else if (!c.autopay) status = "due";
-    else status = "scheduled";
+    const status = occurrenceStatus({ date, autopay: c.autopay, settled: Boolean(txn) }, AS_OF);
     return {
       id: `${c.id}@${date}`,
       commitmentId: c.id,

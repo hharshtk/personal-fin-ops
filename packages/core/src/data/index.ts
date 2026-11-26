@@ -18,6 +18,7 @@ import type {
   Transaction,
 } from "../types";
 import { addMonths, daysInMonth, diffDays, formatDate, monthOf, parts } from "../format";
+import { paysBill } from "../occurrences";
 import {
   AS_OF,
   ASSETS,
@@ -190,10 +191,7 @@ function getCardCommitment(cardId: string) {
 }
 
 export function cardBillPayments(id: string, cardId: string, txns: Transaction[]) {
-  return txns.filter((t) =>
-    t.occurrenceId === id && t.counterpartyId === cardId && t.status === "cleared" &&
-    (t.type === "card_payment" || t.type === "transfer") && t.amount < 0,
-  );
+  return txns.filter((t) => t.occurrenceId === id && paysBill(t, { kind: "card", cardId }));
 }
 
 export function remainingBillAmount(occurrence: Occurrence, txns: Transaction[]): number {

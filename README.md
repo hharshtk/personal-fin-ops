@@ -12,6 +12,7 @@ An npm-workspaces monorepo. Install and run everything from the repo root.
 | `apps/mobile/` | The Expo (React Native) app. One TypeScript codebase builds both the Android and the iOS app. |
 | `packages/core/` | `@myfinancespace/core`: types, rules, calculations and formatting in plain TypeScript. Both apps import it, so the web and the phone always show the same figures. |
 | `packages/tokens/` | `@myfinancespace/tokens`: colours, type sizes, radii and spacing. `tokens.json` generates the web CSS and the mobile app's values. |
+| `packages/db/` | `@myfinancespace/db`: the Postgres schema, migrations and repositories behind the API. Server-only, and works with any Postgres provider. |
 
 ```bash
 npm install          # once, from the repo root: installs every app and package
@@ -20,6 +21,9 @@ npm run typecheck    # every workspace
 npm run lint         # every workspace
 npm run build        # production build of the web app
 npm run tokens       # rebuild the design-token outputs after editing packages/tokens/tokens.json
+npm run db:migrate   # apply pending database migrations (needs packages/db/.env)
+npm run db:seed      # load the demonstration workspace into the database and check it
+npm run db:test      # run the database tests on an embedded Postgres (no setup needed)
 ```
 
 ## Domain core (`packages/core`)
@@ -93,8 +97,28 @@ The app id in `apps/mobile/app.json` is `com.myfinancespace.app` (both `android.
 - **Session-only edits.** Added or edited transactions and bills marked paid live in React state (`apps/web/src/components/workspace/state.tsx`) and reset on reload. Theme, density and rail state persist in `localStorage`.
 - **Cache Components is on.** Pages are prerendered. Anything that reads URL data (`useSearchParams`, dynamic `params`) sits inside a `<Suspense>` boundary with a skeleton fallback.
 
+## Database (`packages/db`)
+
+Postgres, through [Drizzle ORM](https://orm.drizzle.team) and the standard `pg` driver. Nothing in code names the database provider, so moving from Neon to Supabase, RDS, Cloud SQL or a local server means changing the connection URL and copying the data. The lint rejects provider SDKs, and `npm run db:test` runs everything on PGlite, an embedded stock Postgres, to prove it.
+
+No client reads the database yet. It holds the same demonstration workspace as the fixtures, for one demo user (`demo@example.com`).
+
+| Path | What it holds |
+|---|---|
+| `src/schema.ts` | Every table, with the conventions at the top: UUID ids, a `user_id` on every row, soft deletes, money as `bigint` minor units, and codes as text. |
+| `migrations/` | The SQL migrations Drizzle generates from the schema. Never edit one that has been applied: add a new one. |
+| `src/repositories/` | Create, read, update, delete and restore for every record, scoped to one user and returning core domain types. Balances, card outstanding and bill status are computed on read (`ledger.ts`). `workspace.ts` loads everything a user's workspace shows in one call. |
+| `src/seed/` | Loads the fixtures into the database, then checks that they read back unchanged. |
+| `scripts/` | `migrate`, `seed` and `test`. |
+
+**Setup.** Copy `packages/db/.env.example` to `packages/db/.env` and set `DATABASE_URL` (the pooled URL) and `DATABASE_DIRECT_URL` (the direct URL, used for migrations). Then run `npm run db:migrate` and `npm run db:seed`. The current database is a Neon project in Singapore (`aws-ap-southeast-1`) on Postgres 17.
+
+**Changing the schema.** Edit `src/schema.ts`, run `npm run db:generate -- --name <what_changed>`, read the SQL it writes, then run `npm run db:test` and `npm run db:migrate`. New columns must be nullable or have a default, because older app versions keep running (CONSTITUTION.md, Article 5). Rules for agents are in `packages/db/AGENTS.md`.
+
+**Moving to another Postgres.** Create the database, set the two URLs to it, run `npm run db:migrate`, and copy the data with `pg_dump --data-only` and `psql` (or start fresh with `npm run db:seed`).
+
 ## Replacing the mock data
 
-Keep the types and the selector signatures in `packages/core/src/data/index.ts`, and swap the fixture sources behind them for API calls. Views do not import fixtures directly.
+Keep the types and the selector signatures in `packages/core/src/data/index.ts`, and swap the fixture sources behind them for API calls. Views do not import fixtures directly. The API will read through `@myfinancespace/db`, whose `workspace.load` returns the same records the fixtures provide.
 
 The rules that keep this codebase compatible with the iOS and Android apps are in `CONSTITUTION.md`. Read them before building anything. Product context is in `PRODUCT.md`. The web app's visual direction is recorded in `apps/web/.impeccable/surfaces/`.

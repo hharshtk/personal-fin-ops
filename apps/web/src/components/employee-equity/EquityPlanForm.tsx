@@ -20,8 +20,8 @@ function PlanFields({ plan, initialKind }: { plan?: EquityPlan; initialKind: Equ
   const { inspect, inspectorBack, closeInspector, toast } = useUI();
   const [kind, setKind] = useState(plan?.kind ?? initialKind);
   const [currency, setCurrency] = useState(plan?.currency ?? "INR");
-  const [trancheIds, setTrancheIds] = useState(plan?.kind === "esop" ? plan.tranches.map((t) => t.id) : ["tranche"]);
-  const [purchaseIds, setPurchaseIds] = useState(plan?.kind === "espp" ? plan.purchaseDates.map((entry) => entry.id) : ["purchase"]);
+  const [trancheIds, setTrancheIds] = useState(() => (plan?.kind === "esop" ? plan.tranches.map((t) => t.id) : [newEquityId()]));
+  const [purchaseIds, setPurchaseIds] = useState(() => (plan?.kind === "espp" ? plan.purchaseDates.map((entry) => entry.id) : [newEquityId()]));
   const [error, setError] = useState<string>();
   const cancel = plan ? inspectorBack : closeInspector;
   const currencyLocked = Boolean(plan?.activity.length);

@@ -8,8 +8,9 @@ An npm-workspaces monorepo. Run `npm install` and the scripts below from this fo
 | `apps/mobile/` | Expo (React Native) app: one codebase for iOS and Android. | [apps/mobile/AGENTS.md](apps/mobile/AGENTS.md) |
 | `packages/core/` | `@myfinancespace/core`, the platform-free domain core both apps import. | [CONSTITUTION.md](CONSTITUTION.md), Article 1 |
 | `packages/tokens/` | `@myfinancespace/tokens`, the design tokens both apps use. Edit `tokens.json`, then run `npm run tokens`. | [CONSTITUTION.md](CONSTITUTION.md), Article 10 |
+| `packages/db/` | `@myfinancespace/db`, the Postgres storage behind `/api/v1`: Drizzle schema, migrations and repositories. Server-only. | [packages/db/AGENTS.md](packages/db/AGENTS.md) |
 
-Before finishing a change, run `npm run typecheck` and `npm run lint` here. Both cover every workspace, and the core's checks enforce Article 1.
+Before finishing a change, run `npm run typecheck` and `npm run lint` here. Both cover every workspace, and the core's checks enforce Article 1. If you changed `packages/db`, also run `npm run db:test`.
 
 ## Mobile compatibility is a requirement
 
