@@ -8,10 +8,33 @@ import { cx } from "@/components/ui/cx";
 import { usePrefs } from "@/components/workspace/state";
 import { formatUsd } from "@myfinancespace/core/format";
 import { TRANSCRIPTION_MAX_SECONDS, transcriptionModel, type Transcription } from "@myfinancespace/core/transcription";
-import { previewTransport, starterPrompts } from "./preview-transport";
+import { ProposalForm, ProposalReceipt } from "@/components/assistant/ProposalForm";
+import { assistantTransport, lookupLabels, openProposals, type AssistantMessage, type ProposalPart } from "@/components/assistant/messages";
 import { dictationMessage, useDictation, type DictationState } from "./useDictation";
 
 const MOBILE_QUERY = "(width < 48rem)";
+
+const starterPrompts = ["How much have I spent this month?", "Which bills are due in the next two weeks?", "I spent ₹250 on vegetables today"];
+
+/** A proposal in the conversation: a form until the user answers it, then what became of it. */
+function ProposalMessage({ part, onDone }: { part: ProposalPart; onDone: Parameters<typeof ProposalForm>[0]["onDone"] }) {
+  switch (part.state) {
+    case "input-streaming":
+      return <p className="text-sm text-ink-3">Preparing the form…</p>;
+    case "input-available":
+      return (
+        <div className="rounded-md border border-rule-2 p-3">
+          <ProposalForm proposal={part.input} onDone={onDone} focusOnOpen={false} />
+        </div>
+      );
+    case "output-available":
+      return <ProposalReceipt outcome={part.output} />;
+    case "output-error":
+      return <p className="text-sm text-ink-3">That form couldn’t be shown. Say it again.</p>;
+    default:
+      return null;
+  }
+}
 
 const dictationLabels: Record<DictationState, string> = {
   idle: "Dictate a message",
@@ -46,9 +69,9 @@ export function ChatPanel({ id, open, dockClassName, onClose }: {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState("");
-  const { messages, sendMessage, setMessages, status, error, clearError } = useChat({
+  const { messages, sendMessage, setMessages, status, error, clearError, addToolOutput } = useChat<AssistantMessage>({
     id,
-    transport: previewTransport,
+    transport: assistantTransport,
   });
   const busy = status === "submitted" || status === "streaming";
   const { prefs } = usePrefs();
@@ -111,9 +134,17 @@ export function ChatPanel({ id, open, dockClassName, onClose }: {
     setDraft("");
     setLastClip(null);
     dictation.clearError();
-    void sendMessage({ text });
+    // A form still open is answered by writing again: the model reads this message as a change to it.
+    void Promise.all(
+      openProposals(messages).map((p) => addToolOutput({ tool: "proposeTransactions", toolCallId: p.toolCallId, output: { status: "superseded" } })),
+    ).then(() => sendMessage({ text }));
     inputRef.current?.focus({ preventScroll: true });
   }
+
+  const lastMessage = messages.at(-1);
+  const lookup = busy && lastMessage?.role === "assistant"
+    ? lastMessage.parts.findLast((p) => p.type in lookupLabels && "state" in p && (p.state === "input-streaming" || p.state === "input-available"))
+    : undefined;
 
   return (
     <dialog
@@ -175,7 +206,7 @@ export function ChatPanel({ id, open, dockClassName, onClose }: {
           {messages.length === 0 && (
             <div className="mx-auto max-w-sm pt-2 md:pt-6">
               <h3 className="text-2xl font-semibold tracking-tight">What would you like to ask?</h3>
-              <p className="mt-1.5 text-base text-ink-2">Ask about money, work, or anything else.</p>
+              <p className="mt-1.5 text-base text-ink-2">Ask about your accounts, spending and bills, or tell it what you spent and it fills in the transaction for you.</p>
               <ul className="mt-7 divide-y divide-rule border-y border-rule">
                 {starterPrompts.map((prompt) => (
                   <li key={prompt}>
@@ -199,16 +230,33 @@ export function ChatPanel({ id, open, dockClassName, onClose }: {
             {messages.map((message) => (
               <div key={message.id} className={cx("text-base", message.role === "user" && "ml-auto max-w-[85%]")}>
                 <p className={cx("mb-1 text-xs font-semibold", message.role === "user" ? "text-right text-pen" : "text-ink-2")}>
-                  {message.role === "user" ? "You" : "Preview reply"}
+                  {message.role === "user" ? "You" : "Assistant"}
                 </p>
                 <div className={cx("space-y-2 whitespace-pre-wrap [overflow-wrap:anywhere]", message.role === "user" && "rounded-md bg-pen-wash px-3 py-2")}>
-                  {message.parts.map((part, index) => part.type === "text" && <p key={index}>{part.text}</p>)}
+                  {message.parts.map((part, index) => {
+                    if (part.type === "text") return part.text.trim() ? <p key={index}>{part.text}</p> : null;
+                    if (part.type === "tool-proposeTransactions") {
+                      return (
+                        <div key={part.toolCallId} className="whitespace-normal">
+                          <ProposalMessage
+                            part={part}
+                            onDone={(output) => void addToolOutput({ tool: "proposeTransactions", toolCallId: part.toolCallId, output })}
+                          />
+                        </div>
+                      );
+                    }
+                    return null;
+                  })}
                 </div>
               </div>
             ))}
           </div>
-          {busy && <p className="mt-4 text-sm text-ink-3" role="status">Preparing a preview reply…</p>}
-          {error && <p className="mt-4 text-sm text-ink-2" role="alert">The preview couldn’t reply. Try sending your question again.</p>}
+          {busy && (
+            <p className="mt-4 text-sm text-ink-3" role="status">
+              {lookup ? lookupLabels[lookup.type] : "Thinking…"}
+            </p>
+          )}
+          {error && <p className="mt-4 text-sm text-ink-2" role="alert">The assistant couldn’t reply. Try sending your message again.</p>}
         </div>
 
         <div className="shrink-0 border-t border-rule bg-paper px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:px-5">
@@ -284,7 +332,7 @@ export function ChatPanel({ id, open, dockClassName, onClose }: {
             </button>
           </form>
           <p id="chat-preview" className="mt-2 text-xs text-ink-3">
-            Sample replies only. Messages stay in this tab.{" "}
+            Answers come from your own records, and nothing is saved until you confirm it. Messages stay in this tab.{" "}
             {voiceModel
               ? `Voice input goes to ${voiceModel.provider} ${voiceModel.name}, about ${formatUsd(voiceModel.usdPerMinute)} a minute.`
               : "Voice input goes to the transcription model chosen in Settings."}{" "}

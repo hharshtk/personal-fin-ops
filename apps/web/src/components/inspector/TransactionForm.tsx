@@ -10,40 +10,56 @@ import { useAddStarterCategories } from "@/components/records/Categories";
 import { cx } from "@/components/ui/cx";
 import { useWorkspace } from "@/components/workspace/data";
 
-export function TransactionForm({ editId, preset }: { editId?: string; preset?: Partial<Transaction> }) {
+/** Whether the workspace has what a transaction needs: an account or card, and a category. */
+export function useCanAddTransaction() {
   const ws = useWorkspace();
-  const { closeInspector, inspect } = useUI();
+  return Boolean(ws.ledgerAccountIds.length) && Boolean(ws.draftCategories("expense").length || ws.draftCategories("income").length);
+}
+
+/** What a transaction still needs before one can be added, with buttons to add it. */
+export function TransactionPrerequisites({ onClose, closeLabel = "Close" }: { onClose: () => void; closeLabel?: string }) {
+  const ws = useWorkspace();
+  const { inspect } = useUI();
   const starter = useAddStarterCategories();
   const noAccounts = !ws.ledgerAccountIds.length;
   const noCategories = !ws.draftCategories("expense").length && !ws.draftCategories("income").length;
-  if (noAccounts || noCategories) {
+  return (
+    <>
+      <p className="mt-1 text-sm text-ink-3">
+        A transaction needs an account or card it moves through, and a category.{" "}
+        {noAccounts && noCategories ? "Your workspace has neither yet." : noAccounts ? "Your workspace has no accounts yet." : "Your workspace has no spending or income categories yet."}
+      </p>
+      <div className="mt-4 flex flex-wrap gap-2">
+        {noAccounts && (
+          <button type="button" className="btn btn-primary min-h-11 sm:min-h-0" onClick={() => inspect(addRecord("accounts"))}>
+            <Plus size={14} aria-hidden /> Add an account
+          </button>
+        )}
+        {noCategories && (
+          <button type="button" className={cx("btn min-h-11 sm:min-h-0", !noAccounts && "btn-primary")} onClick={starter.add}>
+            <Sparkles size={14} aria-hidden /> Add common categories
+          </button>
+        )}
+        {noCategories && (
+          <button type="button" className="btn min-h-11 sm:min-h-0" onClick={() => inspect(addRecord("categories"))}>
+            <Plus size={14} aria-hidden /> Add a category
+          </button>
+        )}
+        <button type="button" className="btn min-h-11 sm:min-h-0" onClick={onClose}>
+          {closeLabel}
+        </button>
+      </div>
+    </>
+  );
+}
+
+export function TransactionForm({ editId, preset }: { editId?: string; preset?: Partial<Transaction> }) {
+  const { closeInspector } = useUI();
+  if (!useCanAddTransaction()) {
     return (
       <div className="px-5 py-4">
         <h2 className="text-lg font-semibold text-ink">Add a transaction</h2>
-        <p className="mt-1 text-sm text-ink-3">
-          A transaction needs an account or card it moves through, and a category.{" "}
-          {noAccounts && noCategories ? "Your workspace has neither yet." : noAccounts ? "Your workspace has no accounts yet." : "Your workspace has no spending or income categories yet."}
-        </p>
-        <div className="mt-4 flex flex-wrap gap-2">
-          {noAccounts && (
-            <button type="button" className="btn btn-primary min-h-11 sm:min-h-0" onClick={() => inspect(addRecord("accounts"))}>
-              <Plus size={14} aria-hidden /> Add an account
-            </button>
-          )}
-          {noCategories && (
-            <button type="button" className={cx("btn min-h-11 sm:min-h-0", !noAccounts && "btn-primary")} onClick={starter.add}>
-              <Sparkles size={14} aria-hidden /> Add common categories
-            </button>
-          )}
-          {noCategories && (
-            <button type="button" className="btn min-h-11 sm:min-h-0" onClick={() => inspect(addRecord("categories"))}>
-              <Plus size={14} aria-hidden /> Add a category
-            </button>
-          )}
-          <button type="button" className="btn min-h-11 sm:min-h-0" onClick={closeInspector}>
-            Close
-          </button>
-        </div>
+        <TransactionPrerequisites onClose={closeInspector} />
       </div>
     );
   }

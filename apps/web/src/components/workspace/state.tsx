@@ -47,6 +47,14 @@ export interface Toast {
   action?: { label: string; run: () => void };
 }
 
+/** A request to listen to the user, from the mic button (`pointer`) or by holding or tapping Space (`key`). */
+export interface VoiceRequest {
+  id: number;
+  via: "key" | "pointer";
+  /** `performance.now()` when it was asked for, to tell a held Space from a tap. */
+  at: number;
+}
+
 interface UICtx {
   inspector: InspectTarget | null;
   /** Open a target in the inspector. Drill-downs from inside the inspector keep a back stack. */
@@ -63,10 +71,15 @@ interface UICtx {
   toasts: Toast[];
   toast: (t: Omit<Toast, "id">) => void;
   dismissToast: (id: number) => void;
+  /** The voice assistant, while it is open. */
+  voice: VoiceRequest | null;
+  listen: (via: VoiceRequest["via"]) => void;
+  closeVoice: () => void;
 }
 const UIContext = createContext<UICtx | null>(null);
 
 let toastSeq = 0;
+let voiceSeq = 0;
 
 /** Inspector, palette, navigation and toasts. Records and preferences live in `WorkspaceDataProvider` and save through the API. */
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
@@ -76,6 +89,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const [voice, setVoice] = useState<VoiceRequest | null>(null);
+  const listen = useCallback((via: VoiceRequest["via"]) => {
+    voiceSeq += 1;
+    const request = { id: voiceSeq, via, at: performance.now() };
+    setVoice((open) => open ?? request);
+  }, []);
+  const closeVoice = useCallback(() => setVoice(null), []);
 
   const dismissToast = useCallback((id: number) => setToasts((ts) => ts.filter((t) => t.id !== id)), []);
   const toast = useCallback(
@@ -104,8 +124,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       toasts,
       toast,
       dismissToast,
+      voice,
+      listen,
+      closeVoice,
     }),
-    [inspector, stack.length, paletteOpen, shortcutsOpen, navOpen, toasts, toast, dismissToast],
+    [inspector, stack.length, paletteOpen, shortcutsOpen, navOpen, toasts, toast, dismissToast, voice, listen, closeVoice],
   );
 
   return <UIContext.Provider value={ui}>{children}</UIContext.Provider>;

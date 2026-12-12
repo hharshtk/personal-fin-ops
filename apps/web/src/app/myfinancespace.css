@@ -479,6 +479,48 @@
 .anim-toast { animation: toast-in 180ms cubic-bezier(0.16, 1, 0.3, 1); }
 .anim-chat { animation: chat-in 180ms cubic-bezier(0.16, 1, 0.3, 1); transform-origin: bottom right; }
 
+/* ───────────── Voice: the listening orb ─────────────
+   Pen blue, because it is the user's own voice. Two soft shapes turn behind a
+   paper centre; --level (0 to 1, how loud they are) is set every frame while
+   recording and swells them. Faster while working, still when idle. */
+.voice-orb {
+  --level: 0;
+  position: relative;
+  display: grid;
+  place-items: center;
+  isolation: isolate;
+}
+.voice-orb:disabled { cursor: progress; }
+.voice-orb > span { position: absolute; inset: 0; border-radius: 46% 54% 52% 48% / 55% 45% 55% 45%; }
+.voice-orb > span:nth-child(1) {
+  background: radial-gradient(circle at 30% 30%, var(--pen-wash-2), var(--pen-2) 60%, var(--pen));
+  opacity: 0.55;
+  scale: calc(0.88 + var(--level) * 0.3);
+  animation: orb-turn 9s linear infinite;
+  transition: scale 90ms linear;
+}
+.voice-orb > span:nth-child(2) {
+  border-radius: 55% 45% 48% 52% / 45% 55% 45% 55%;
+  background: radial-gradient(circle at 70% 65%, var(--pen-wash), var(--pen) 75%);
+  opacity: 0.4;
+  scale: calc(0.8 + var(--level) * 0.5);
+  animation: orb-turn 6s linear infinite reverse;
+  transition: scale 90ms linear;
+}
+.voice-orb > span:nth-child(3) {
+  inset: 20%;
+  border-radius: 999px;
+  background: var(--paper);
+  box-shadow: 0 0 0 1px var(--pen-wash-2);
+}
+.voice-orb[data-phase="listening"] > span:nth-child(-n + 2) { animation-duration: 4s; }
+.voice-orb[data-phase="working"] { animation: orb-breathe 1.2s ease-in-out infinite; }
+.voice-orb[data-phase="working"] > span:nth-child(-n + 2) { animation-duration: 1.4s; }
+.voice-orb[data-phase="idle"] > span:nth-child(-n + 2) { animation-play-state: paused; }
+.voice-orb[data-phase="error"] > span:nth-child(-n + 2) { animation-play-state: paused; opacity: 0.2; }
+@keyframes orb-turn { to { rotate: 360deg; } }
+@keyframes orb-breathe { 50% { scale: 1.06; } }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.001ms !important;

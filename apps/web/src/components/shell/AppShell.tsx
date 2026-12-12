@@ -14,9 +14,11 @@ import { useUI, WorkspaceProvider } from "@/components/workspace/state";
 import { WorkspaceDataProvider } from "@/components/workspace/data";
 import { cx } from "@/components/ui/cx";
 import { authClient } from "@/components/auth/client";
+import { spaceStartsVoice } from "@/components/assistant/keys";
 
 const CHAT_PANEL_ID = "workspace-chat";
 const ChatPanel = dynamic(() => import("@/components/chat/ChatPanel").then((module) => module.ChatPanel), { ssr: false });
+const VoiceAssistant = dynamic(() => import("@/components/assistant/VoiceAssistant").then((module) => module.VoiceAssistant), { ssr: false });
 
 function isTyping(el: EventTarget | null) {
   const t = el as HTMLElement | null;
@@ -26,7 +28,7 @@ function isTyping(el: EventTarget | null) {
 
 function KeyboardShortcuts({ inspectorModal }: { inspectorModal: boolean }) {
   const router = useRouter();
-  const { setPaletteOpen, paletteOpen, inspect, setShortcutsOpen } = useUI();
+  const { setPaletteOpen, paletteOpen, inspect, setShortcutsOpen, listen } = useUI();
   const rail = useRail();
   const theme = useTheme();
   const chord = useRef<{ key: string; at: number } | null>(null);
@@ -41,6 +43,14 @@ function KeyboardShortcuts({ inspectorModal }: { inspectorModal: boolean }) {
       }
       if (paletteOpen || isTyping(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.target instanceof HTMLElement && e.target.closest(`#${CHAT_PANEL_ID}`)) return;
+      // Space talks to the assistant: hold it and speak, or tap it and speak.
+      if (e.key === " ") {
+        if (e.repeat || e.shiftKey || !spaceStartsVoice(e.target)) return;
+        e.preventDefault();
+        chord.current = null;
+        listen("key");
+        return;
+      }
       const k = e.key.toLowerCase();
       const now = Date.now();
       if (chord.current && now - chord.current.at < 1200 && chord.current.key === "g") {
@@ -72,7 +82,7 @@ function KeyboardShortcuts({ inspectorModal }: { inspectorModal: boolean }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [router, paletteOpen, setPaletteOpen, inspect, rail, theme, setShortcutsOpen, inspectorModal]);
+  }, [router, paletteOpen, setPaletteOpen, inspect, rail, theme, setShortcutsOpen, inspectorModal, listen]);
 
   return null;
 }
@@ -107,6 +117,7 @@ function Toasts() {
 }
 
 const SHORTCUTS: [string[], string][] = [
+  [["Space"], "Speak: add a transaction or ask (hold to talk)"],
   [["Ctrl", "K"], "Search and commands"],
   [["/"], "Search and commands"],
   [["N"], "Add a transaction"],
@@ -184,7 +195,7 @@ function subscribeInspectorOverlay(callback: () => void) {
 }
 
 function Frame({ children }: { children: ReactNode }) {
-  const { inspector, navOpen, paletteOpen } = useUI();
+  const { inspector, navOpen, paletteOpen, voice } = useUI();
   const [chatOpen, setChatOpen] = useState<boolean | null>(null);
   const chatPanelId = chatOpen === null ? undefined : CHAT_PANEL_ID;
   const overlay = useSyncExternalStore(subscribeInspectorOverlay, () => inspectorOverlay().matches, () => false);
@@ -231,6 +242,7 @@ function Frame({ children }: { children: ReactNode }) {
         {chatOpen ? <ChevronDown size={24} aria-hidden /> : <MessageCircle size={22} aria-hidden />}
       </button>
       {chatOpen !== null && <ChatPanel id={CHAT_PANEL_ID} open={chatOpen} dockClassName={chatDock} onClose={() => setChatOpen(false)} />}
+      {voice && <VoiceAssistant key={voice.id} request={voice} />}
       <CommandPalette />
       <ShortcutsDialog />
       <Toasts />

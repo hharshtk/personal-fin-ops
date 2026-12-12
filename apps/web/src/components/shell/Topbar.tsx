@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Bell, ChevronRight, Menu, Moon, Plus, Search, Sun } from "lucide-react";
+import { Bell, ChevronRight, Menu, Mic, Moon, Plus, Search, Sun } from "lucide-react";
 import { activeNav } from "./nav";
 import { useTheme } from "./theme";
 import { useLedger, usePrefs, useUI } from "@/components/workspace/state";
@@ -192,7 +192,7 @@ export function Topbar() {
   const { profile } = useAccount();
   const pathname = usePathname();
   const crumbs = crumbFor(pathname, ws);
-  const { setPaletteOpen, setNavOpen, inspect } = useUI();
+  const { setPaletteOpen, setNavOpen, inspect, listen } = useUI();
   const { resolved, toggle } = useTheme();
   const { prefs } = usePrefs();
 
@@ -247,6 +247,15 @@ export function Topbar() {
         {fyLabel(ws.today, prefs.fyStartMonth)} · as of&nbsp;<span className="font-semibold text-ink-2">{formatDate(ws.today, "d MMM yyyy")}</span>
       </span>
 
+      <button
+        type="button"
+        className="btn btn-icon border-pen text-pen hover:bg-pen-wash"
+        onClick={() => listen("pointer")}
+        aria-label="Speak to add a transaction or ask about your money"
+        title="Speak (hold Space)"
+      >
+        <Mic size={16} aria-hidden />
+      </button>
       <button type="button" className="btn btn-primary hidden sm:inline-flex" onClick={() => inspect({ kind: "new-transaction", id: "new" })} title="Add transaction (N)">
         <Plus size={15} strokeWidth={2.4} aria-hidden />
         Add

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { isApiErrorBody, type PreciseMoney } from "@myfinancespace/core/api";
 import {
   TRANSCRIPTION_AUDIO_FIELD,
@@ -51,10 +51,28 @@ interface Session {
   stream?: MediaStream;
   recorder?: MediaRecorder;
   startedAt?: number;
+  /** Measures how loud the microphone is, for a level meter and for hearing when speech ends. */
+  meter?: { context: AudioContext; analyser: AnalyserNode; samples: Float32Array<ArrayBuffer> };
 }
 
 function release(session: Session) {
   session.stream?.getTracks().forEach((track) => track.stop());
+  void session.meter?.context.close().catch(() => undefined);
+  session.meter = undefined;
+}
+
+/** A meter on the microphone, or nothing where the browser can't measure it. Recording works either way. */
+function meterFor(stream: MediaStream): Session["meter"] {
+  try {
+    const context = new AudioContext();
+    const analyser = context.createAnalyser();
+    analyser.fftSize = 1024;
+    context.createMediaStreamSource(stream).connect(analyser);
+    void context.resume().catch(() => undefined);
+    return { context, analyser, samples: new Float32Array(analyser.fftSize) };
+  } catch {
+    return undefined;
+  }
 }
 
 /** Ends the recording and turns the microphone off at once. The recorder already holds the audio. */
@@ -179,6 +197,7 @@ export function useDictation(onTranscript: (result: Transcription, metrics: Dict
     session.stream = stream;
     // Cancelled while the permission prompt was open.
     if (active.current !== session) return release(session);
+    session.meter = meterFor(stream);
 
     const mimeType = RECORDING_TYPES.find((type) => MediaRecorder.isTypeSupported(type));
     let recorder: MediaRecorder;
@@ -225,5 +244,15 @@ export function useDictation(onTranscript: (result: Transcription, metrics: Dict
     finish(session);
   }
 
-  return { state, seconds, error, start, stop, cancel, clearError: () => setError(null) };
+  /** How loud the microphone is right now, as the RMS of the latest samples (0 to 1). Zero when not recording. Cheap enough to read every frame. */
+  const level = useCallback((): number => {
+    const meter = active.current?.recorder?.state === "recording" ? active.current.meter : undefined;
+    if (!meter) return 0;
+    meter.analyser.getFloatTimeDomainData(meter.samples);
+    let sum = 0;
+    for (const sample of meter.samples) sum += sample * sample;
+    return Math.sqrt(sum / meter.samples.length);
+  }, []);
+
+  return { state, seconds, error, start, stop, cancel, level, clearError: () => setError(null) };
 }
