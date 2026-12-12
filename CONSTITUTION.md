@@ -178,7 +178,7 @@ Copy into the PR description, or have your agent go through it before finishing.
 
 ---
 
-## Where the code stands (27 Nov 2026)
+## Where the code stands (12 Dec 2026)
 
 **Already in line**
 
@@ -199,6 +199,7 @@ Copy into the PR description, or have your agent go through it before finishing.
 - New employee-equity plans, tranches, purchase dates and activity get UUIDv7 ids instead of a counter.
 - Every write is a command through the API (Article 3). [records.ts](packages/core/src/records.ts) holds each record's stored shape, its validation and what blocks a delete; [commands.ts](packages/core/src/commands.ts) maps each command to its request and to the change it makes, which the web app applies at once and then replaces with the server's records. The server validates again with the same functions ([records.ts](apps/web/src/server/records.ts)). Commands go out one at a time, so an Undo never overtakes what it undoes. Preferences save to the account. This closed G10 and G16.
 - Sign-in works by email and password ([auth.ts](packages/db/src/auth.ts), Decision 5). The web app holds an HttpOnly session cookie. Native apps get the same session as a bearer token. Both existing endpoints refuse requests without a session, and the credential rules live in the core ([auth.ts](packages/core/src/auth.ts)).
+- The overview's figures and findings are core rules that both apps run: cash flows that leave out transfers and investment purchases ([flows.ts](packages/core/src/flows.ts)), how current the records are ([freshness.ts](packages/core/src/freshness.ts)), the cash projection and safe-to-spend ([outlook.ts](packages/core/src/outlook.ts)), spending pace and variance ([spending.ts](packages/core/src/spending.ts)), what moved net worth ([wealth.ts](packages/core/src/wealth.ts)), the attention detectors ([insights.ts](packages/core/src/insights.ts)) and the briefing, figures and layout that combine them ([overview.ts](packages/core/src/overview.ts)). The web overview and the mobile overview both call `buildOverview`.
 
 **Gaps to close.** Fix each one the next time you touch that code. All must be closed before the first API endpoint ships.
 
@@ -213,6 +214,8 @@ Copy into the PR description, or have your agent go through it before finishing.
 | G14 | Development sign-in policy: any non-empty password is accepted, emails are not verified, and anyone can sign up. Before launch, raise `MIN_PASSWORD_LENGTH`, turn on email verification, and decide who may sign up. | 4, 11 | [core auth.ts](packages/core/src/auth.ts), [db auth.ts](packages/db/src/auth.ts) |
 | G15 | Native sign-in is not OAuth 2.1 with PKCE yet: a native app posts the email and password and receives a bearer session token. The mobile app has no sign-in screen and makes no API calls. When it starts calling `/api/v1`, it signs in through Better Auth's Expo client and keeps the token in SecureStore (Article 11). Third-party sign-in such as Google uses PKCE through that client. | 4, 11 | [db auth.ts](packages/db/src/auth.ts), `apps/mobile/` |
 | G17 | Bills are scheduled when the workspace is read (`occurrences.schedule` in `GET /api/v1/workspace`), not by a server job, so a bill only exists once some client has opened the workspace. Reminders and push notifications will need the scheduled job. | 7 | [workspace route](apps/web/src/app/api/v1/workspace/route.ts), [schedule.ts](packages/db/src/repositories/schedule.ts) |
+| G18 | Whether you dismissed, snoozed or marked a finding as seen is stored per device, in `localStorage` under the profile id (finding ids and dates only, no amounts), so another device shows it again. It should become an account record with its own `/api/v1` command, like preferences. | 3, 7, 11 | [insight-state.ts](apps/web/src/components/overview/insight-state.ts) |
+| G19 | Explanation panels have the address `/?explain=<topic>[:<key>]` on the overview. Opened from the top bar on another page they change no URL, like the other inspector panels. | 8 | [Overview.tsx](apps/web/src/components/views/Overview.tsx), [Topbar.tsx](apps/web/src/components/shell/Topbar.tsx) |
 
 ---
 

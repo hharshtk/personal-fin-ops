@@ -15,6 +15,8 @@ import { BudgetMeter, DateMark, Facts, OccurrenceTag, Progress, Tag } from "@/co
 import { cx } from "@/components/ui/cx";
 import { ASSET_CLASSES, amountFor, entityHref, shareOf } from "@myfinancespace/core/workspace";
 import { useWorkspace } from "@/components/workspace/data";
+import { categoryPace } from "@myfinancespace/core/spending";
+import { useOverview } from "@/components/overview/useOverview";
 
 /* ───────────── Shared pieces ───────────── */
 
@@ -819,45 +821,81 @@ function CommitmentSummary({ id }: { id: string }) {
 export function CategoryInspector({ id }: { id: string }) {
   const ws = useWorkspace();
   const { txns } = useLedger();
+  const ov = useOverview();
   const cat = ws.getCategory(id);
-  const month = monthOf(ws.today);
-  const line = ws.budgetFor(month, txns).find((b) => b.category.id === id);
-  const rows = txns.filter((t) => t.categoryId === id && monthOf(t.date) === month);
-  const byMerchant = new Map<string, number>();
-  rows.forEach((t) => byMerchant.set(t.description, (byMerchant.get(t.description) ?? 0) - t.amount));
-  const top = [...byMerchant.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
+  // The month on screen: the overview's month when it shows one, otherwise the last month with records.
+  const through = ov.period.monthKey && ov.period.hasData ? ov.period.window.to : ov.freshness.through;
+  const month = monthOf(through);
+  const p = categoryPace(ws, txns, id, through, ov.freshness.completeMonths.filter((m) => m < month));
+  const inProgress = p.daysLeft > 0;
+  const usualSpan = p.months.length ? `${formatMonth(p.months[0], "MMM")}–${formatMonth(p.months[p.months.length - 1], "MMM")}` : "";
   return (
     <div>
-      <Head eyebrow={`${CATEGORY_GROUPS.find((g) => g.value === cat.group)?.label.split(" (")[0] ?? cat.group} · ${formatMonth(month, "MMMM yyyy")}`} title={cat.name} figure={line ? <Money value={line.actual} /> : undefined} sub={line ? <>of <Money value={line.budget} /> budget</> : undefined} />
-      {line && (
+      <Head
+        eyebrow={`${CATEGORY_GROUPS.find((g) => g.value === cat.group)?.label.split(" (")[0] ?? cat.group} · ${formatMonth(month, "MMMM yyyy")}${inProgress ? `, to ${formatDate(through, "d MMM")}` : ""}`}
+        title={cat.name}
+        figure={<Money value={p.spent} />}
+        sub={
+          p.budget !== undefined ? (
+            <>
+              of <Money value={p.budget} /> budget
+            </>
+          ) : p.usualMonth !== null ? (
+            <>
+              usually <Money value={p.usualMonth} /> a month
+            </>
+          ) : undefined
+        }
+      />
+      {p.budget !== undefined && p.remaining !== undefined && (
         <Block>
-          <BudgetMeter ratio={line.ratio} />
+          <BudgetMeter ratio={p.budget ? p.spent / p.budget : 0} />
           <p className="mt-2 text-sm text-ink-2">
-            {line.remaining >= 0 ? (
+            {p.remaining >= 0 ? (
               <>
-                <Money value={line.remaining} /> left for the rest of the month.
+                <Money value={p.remaining} /> left
+                {inProgress && p.allowancePerDay !== undefined ? (
+                  <>
+                    : about <Money value={p.allowancePerDay} className="font-semibold text-ink" /> a day for the {p.daysLeft} days to go.
+                  </>
+                ) : (
+                  "."
+                )}
               </>
             ) : (
               <>
-                <Money value={-line.remaining} className="font-semibold text-red" /> over budget.
+                <Money value={-p.remaining} className="font-semibold text-red" /> over budget.
               </>
             )}
           </p>
         </Block>
       )}
+      <Block title="Pace">
+        <Facts
+          items={[
+            [`By the ${p.elapsed}${p.elapsed === 1 ? "st" : p.elapsed === 2 ? "nd" : p.elapsed === 3 ? "rd" : "th"}`, <Money key="s" value={p.spent} />],
+            [usualSpan ? `Usually by then (${usualSpan})` : "Usually by then", p.usualByNow !== null ? <Money key="u" value={p.usualByNow} /> : "Not enough history"],
+            ["A day so far", <Money key="d" value={p.perDay} />],
+            ...(inProgress && p.projected !== null ? ([["Heading for", <Money key="p" value={p.projected} />]] as [ReactNode, ReactNode][]) : []),
+          ]}
+        />
+      </Block>
       <Block title="Where it went">
-        {!top.length && <p className="text-sm text-ink-3">Nothing this month yet.</p>}
+        {!p.byMerchant.length && <p className="text-sm text-ink-3">Nothing recorded this month yet.</p>}
         <ul className="space-y-1.5 text-sm">
-          {top.map(([name, amt]) => (
-            <li key={name} className="flex justify-between gap-3">
-              <span className="truncate">{name}</span>
-              <Money value={amt} className="num" />
+          {p.byMerchant.slice(0, 6).map((m) => (
+            <li key={m.label} className="flex justify-between gap-3">
+              <span className="truncate">
+                {m.label}
+                {m.count > 1 && <span className="text-ink-3">{` · ${m.count}×`}</span>}
+              </span>
+              <Money value={m.amount} className="num" />
             </li>
           ))}
         </ul>
       </Block>
       <Block>
-        <OpenLink href={`/transactions?category=${id}&period=month`}>See {rows.length} transactions</OpenLink>
+        <OpenLink href={`/transactions?category=${id}&period=custom&from=${month}-01&to=${through}`}>{`See ${p.txnIds.length} transactions`}</OpenLink>
       </Block>
       {ws.categories.some((c) => c.id === id) && <RecordActions collection="categories" id={id} />}
     </div>

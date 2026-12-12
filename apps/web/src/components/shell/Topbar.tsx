@@ -1,21 +1,21 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Bell, ChevronRight, Menu, Mic, Moon, Plus, Search, Sun } from "lucide-react";
 import { activeNav } from "./nav";
 import { useTheme } from "./theme";
-import { useLedger, usePrefs, useUI } from "@/components/workspace/state";
+import { usePrefs, useUI } from "@/components/workspace/state";
 import { initialsOf } from "@myfinancespace/core/auth";
 import { authClient, signOutAndReload } from "@/components/auth/client";
 import { formatDate, fyLabel } from "@myfinancespace/core/format";
 import { SeverityIcon } from "@/components/ui/primitives";
 import { cx } from "@/components/ui/cx";
-import type { AttentionItem } from "@myfinancespace/core/types";
-import { entityHref } from "@myfinancespace/core/workspace";
 import { useAccount, useWorkspace } from "@/components/workspace/data";
 import type { Workspace } from "@myfinancespace/core/workspace";
+import { useOverview } from "@/components/overview/useOverview";
+import { whenText } from "@/components/overview/AttentionCenter";
 
 function crumbFor(pathname: string, ws: Workspace): { label: string; href?: string }[] {
   if (pathname === "/transcribe") return [{ label: "Voice transcription" }];
@@ -31,23 +31,13 @@ function crumbFor(pathname: string, ws: Workspace): { label: string; href?: stri
   return crumbs;
 }
 
-export function useAttentionAction() {
-  const { inspect } = useUI();
-  const router = useRouter();
-  return (item: AttentionItem) => {
-    if (item.ref.kind === "category") router.push(entityHref(item.ref) + "&period=month");
-    else inspect(item.ref);
-  };
-}
-
+/** The same insights as the overview, in the same order, with dismissed and snoozed ones left out. */
 function AttentionMenu() {
-  const ws = useWorkspace();
   const [open, setOpen] = useState(false);
-  const { txns, paidOccurrences } = useLedger();
-  const { prefs } = usePrefs();
-  const items = ws.attentionItems(txns, paidOccurrences, prefs.billReminderDays);
+  const ov = useOverview();
+  const { inspect } = useUI();
+  const items = ov.insights.active;
   const critical = items.filter((i) => i.severity === "critical").length;
-  const act = useAttentionAction();
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -71,7 +61,7 @@ function AttentionMenu() {
       <button
         type="button"
         className="btn btn-ghost btn-icon relative"
-        aria-label={`Needs attention: ${items.length} items${critical ? `, ${critical} critical` : ""}`}
+        aria-label={`Needs attention: ${items.length} open${critical ? `, ${critical} urgent` : ""}`}
         aria-expanded={open}
         aria-haspopup="true"
         onClick={() => setOpen((o) => !o)}
@@ -98,30 +88,58 @@ function AttentionMenu() {
             </Link>
           </div>
           <ul className="max-h-[60vh] overflow-y-auto">
-            {items.map((it) => (
-              <li key={it.id} className="border-b border-rule last:border-0">
-                <button
-                  type="button"
-                  className="flex w-full gap-3 px-4 py-2.5 text-left hover:bg-paper-2"
-                  onClick={() => {
-                    setOpen(false);
-                    act(it);
-                  }}
-                >
-                  <span className="mt-0.5">
-                    <SeverityIcon severity={it.severity} />
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block text-sm font-semibold text-ink">{it.title}</span>
-                    <span className="mt-0.5 block text-xs text-ink-3">{it.detail}</span>
-                  </span>
-                </button>
-              </li>
-            ))}
+            {items.map((it) => {
+              const when = whenText(it);
+              return (
+                <li key={it.id} className="border-b border-rule last:border-0">
+                  <button
+                    type="button"
+                    className="flex w-full gap-3 px-4 py-2.5 text-left hover:bg-paper-2"
+                    onClick={() => {
+                      setOpen(false);
+                      inspect({ kind: "explain", id: "insight", key: it.id });
+                    }}
+                  >
+                    <span className="mt-0.5">
+                      <SeverityIcon severity={it.severity} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-start justify-between gap-2">
+                        <span className="text-sm font-semibold text-ink">{it.headline}</span>
+                        {when && <span className={cx("shrink-0 text-xs", it.days !== undefined && it.days <= 0 ? "font-semibold text-red" : "text-ink-3")}>{when}</span>}
+                      </span>
+                      {it.evidence[0] && <span className="mt-0.5 block text-xs text-ink-3">{it.evidence[0]}</span>}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+            {!items.length && <li className="px-4 py-5 text-sm text-ink-3">Nothing needs you right now.</li>}
           </ul>
         </div>
       )}
     </div>
+  );
+}
+
+/** Today, and how far the records reach: every figure rests on them. Opens the details. */
+function RecordsChip({ demo, fy, today }: { demo: boolean; fy: string; today: string }) {
+  const ov = useOverview();
+  const { inspect } = useUI();
+  const f = ov.freshness;
+  const behind = (f.state === "stale" || f.state === "lagging") && f.lastActivity;
+  return (
+    <button
+      type="button"
+      onClick={() => inspect({ kind: "explain", id: "freshness" })}
+      className="hidden h-8 items-center rounded-[3px] px-2 text-xs whitespace-nowrap text-ink-3 hover:bg-paper-2 xl:inline-flex"
+      title={demo ? "All figures are demonstration data" : "Today, in your time zone, and the last day with records"}
+    >
+      {fy} · {formatDate(today, "d MMM yyyy")}
+      {behind && (
+        <span className="ml-1.5 font-semibold text-amber">{`· records to ${formatDate(f.lastActivity!, "d MMM")}`}</span>
+      )}
+    </button>
   );
 }
 
@@ -240,12 +258,7 @@ export function Topbar() {
         <Search size={17} aria-hidden />
       </button>
 
-      <span
-        className="hidden h-8 items-center rounded-[3px] px-2 text-xs whitespace-nowrap text-ink-3 xl:inline-flex"
-        title={profile.isDemo ? "All figures are demonstration data" : "Today, in your time zone"}
-      >
-        {fyLabel(ws.today, prefs.fyStartMonth)} · as of&nbsp;<span className="font-semibold text-ink-2">{formatDate(ws.today, "d MMM yyyy")}</span>
-      </span>
+      <RecordsChip demo={profile.isDemo} fy={fyLabel(ws.today, prefs.fyStartMonth)} today={ws.today} />
 
       <button
         type="button"

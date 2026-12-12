@@ -25,6 +25,7 @@ import { EquityActivityForm } from "@/components/employee-equity/EquityActivityF
 import { EquityInputsInspector } from "@/components/employee-equity/EquityInputsInspector";
 import { EquityPlanForm } from "@/components/employee-equity/EquityPlanForm";
 import { EquityPlanInspector } from "@/components/employee-equity/EquityPlanInspector";
+import { EXPLAIN_TITLES, ExplainPanel } from "@/components/overview/ExplainPanel";
 
 const KIND_LABEL: Record<string, string> = {
   account: "Account",
@@ -86,7 +87,9 @@ export function Inspector({ modal }: { modal: boolean }) {
 
   // Move focus into the panel when it opens or changes subject
   const isEquity = inspector?.kind.includes("equity") ?? false;
-  const key = inspector ? `${inspector.kind}:${inspector.id}${inspector.kind === "equity-activity" ? `:${inspector.action}:${inspector.recordId ?? "new"}` : ""}` : "";
+  const key = inspector
+    ? `${inspector.kind}:${inspector.id}${inspector.kind === "equity-activity" ? `:${inspector.action}:${inspector.recordId ?? "new"}` : inspector.kind === "explain" ? `:${inspector.key ?? ""}` : ""}`
+    : "";
   useEffect(() => {
     if (isEquity) {
       const active = document.activeElement;
@@ -122,7 +125,11 @@ export function Inspector({ modal }: { modal: boolean }) {
   const label =
     inspector.kind === "record-form"
       ? `${inspector.recordId ? "Edit" : "New"} ${RECORD_NOUNS[inspector.collection]}`
-      : (KIND_LABEL[inspector.kind] ?? "Details");
+      : inspector.kind === "explain"
+        ? inspector.id === "insight"
+          ? "Needs attention"
+          : `${EXPLAIN_TITLES[inspector.id]}: how it's worked out`
+        : (KIND_LABEL[inspector.kind] ?? "Details");
 
   let body: React.ReactNode;
   switch (inspector.kind) {
@@ -184,6 +191,9 @@ export function Inspector({ modal }: { modal: boolean }) {
       break;
     case "equity-inputs":
       body = <EquityInputsInspector id={inspector.id} />;
+      break;
+    case "explain":
+      body = <ExplainPanel key={`${inspector.id}:${inspector.key ?? ""}`} topic={inspector.id} itemKey={inspector.key} />;
       break;
     default:
       body = null;

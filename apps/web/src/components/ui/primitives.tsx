@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { AlertTriangle, Check, CircleAlert, Info, Repeat2, type LucideIcon } from "lucide-react";
+import { AlertTriangle, Check, CircleAlert, CircleCheck, Info, Lightbulb, Repeat2, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import type { EntityRef, ISODate, OccurrenceStatus } from "@myfinancespace/core/types";
 import { formatDate, parts, MONTHS } from "@myfinancespace/core/format";
@@ -178,9 +178,11 @@ const SEVERITY: Record<string, { icon: LucideIcon; cls: string; label: string }>
   critical: { icon: CircleAlert, cls: "text-red", label: "Critical" },
   warning: { icon: AlertTriangle, cls: "text-amber", label: "Warning" },
   info: { icon: Info, cls: "text-ink-3", label: "For your information" },
+  opportunity: { icon: Lightbulb, cls: "text-green", label: "Opportunity" },
+  positive: { icon: CircleCheck, cls: "text-green", label: "Good news" },
 };
 
-export function SeverityIcon({ severity, size = 15 }: { severity: "critical" | "warning" | "info"; size?: number }) {
+export function SeverityIcon({ severity, size = 15 }: { severity: "critical" | "warning" | "info" | "opportunity" | "positive"; size?: number }) {
   const s = SEVERITY[severity];
   const Icon = s.icon;
   return <Icon size={size} strokeWidth={2.2} className={cx("shrink-0", s.cls)} aria-label={s.label} role="img" />;

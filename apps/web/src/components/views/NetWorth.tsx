@@ -16,6 +16,9 @@ import { useWorkspace } from "@/components/workspace/data";
 import { EmptyPage } from "@/components/ui/EmptyPage";
 import { Scale } from "lucide-react";
 import { percentChange, shareOf } from "@myfinancespace/core/workspace";
+import { COMPONENT_LABELS } from "@myfinancespace/core/wealth";
+import { useOverview } from "@/components/overview/useOverview";
+import { Drivers } from "@/components/overview/WealthPanel";
 
 type Liquidity = "Available now" | "Days to sell" | "Locked" | "Illiquid";
 interface Line {
@@ -258,6 +261,8 @@ function NetWorthViewBody() {
         </Section>
       </div>
 
+      <MovementSection />
+
       <Section title="Balance sheet" meta="click a group to see what's in it" className="border-b border-rule">
         <TableWrap>
           <table className="tbl min-w-[560px]">
@@ -390,3 +395,55 @@ function NetWorthViewBody() {
   );
 }
 
+
+/** What moved net worth since the last month-end: saving, market growth, revaluation, and what the records can't explain (the core's `netWorthMovement`). */
+function MovementSection() {
+  const mv = useOverview().movement;
+  return (
+    <div className="grid gap-px border-b border-rule bg-rule lg:grid-cols-12 [&>*]:bg-paper">
+      <Section
+        className="lg:col-span-7"
+        title="What moved it"
+        meta={mv.from ? `since ${formatDate(mv.from.date, "d MMM yyyy")}` : undefined}
+        bodyClassName="px-4 pb-5 md:px-6"
+      >
+        <Drivers mv={mv} heading={false} />
+      </Section>
+      <Section className="lg:col-span-5" title="By part" meta={mv.from ? `${formatMonth(mv.from.month, "MMM yyyy")} month-end to now` : undefined} bodyClassName="px-4 pb-5 md:px-6">
+        {mv.from ? (
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="label">
+                <th className="py-1 text-left font-medium">Part</th>
+                <th className="py-1 text-right font-medium">Then</th>
+                <th className="py-1 text-right font-medium">Now</th>
+                <th className="py-1 text-right font-medium">Change</th>
+              </tr>
+            </thead>
+            <tbody>
+              {mv.components.map((c) => {
+                const sign = c.key === "liabilities" ? -1 : 1;
+                return (
+                  <tr key={c.key} className="num border-t border-rule">
+                    <td className="py-1.5 text-ink-2">{COMPONENT_LABELS[c.key]}</td>
+                    <td className="py-1.5 text-right">
+                      <Money value={sign * Math.abs(c.from)} compact />
+                    </td>
+                    <td className="py-1.5 text-right">
+                      <Money value={sign * Math.abs(c.to)} compact />
+                    </td>
+                    <td className="py-1.5 text-right">
+                      <Money value={c.key === "liabilities" ? -(Math.abs(c.to) - Math.abs(c.from)) : c.change} compact sign="always" tone="gain" />
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        ) : (
+          <p className="text-sm text-ink-3">Needs a month-end figure to compare with.</p>
+        )}
+      </Section>
+    </div>
+  );
+}

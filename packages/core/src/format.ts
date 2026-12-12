@@ -266,3 +266,19 @@ export function durationLabel(months: number): string {
   if (y) return `${y} yr`;
   return `${m} mo`;
 }
+
+/**
+ * Money as a sentence reads it: in full below a lakh (₹42,500), compact
+ * above it (₹2.85 L, ₹1.90 Cr). The briefing and insights use it.
+ */
+export function formatBrief(value: number, system: NumberSystem = "indian", sign: MoneyFormat["sign"] = "auto"): string {
+  const big = Math.abs(value) >= (system === "indian" ? 1e5 : 1e6);
+  return formatMoney(value, { system, compact: big, sign });
+}
+
+/** "1st", "22nd", "13th". */
+export function ordinal(n: number): string {
+  const tens = n % 100;
+  if (tens >= 11 && tens <= 13) return `${n}th`;
+  return `${n}${["th", "st", "nd", "rd"][n % 10] ?? "th"}`;
+}

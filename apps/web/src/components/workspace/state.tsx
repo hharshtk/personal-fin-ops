@@ -8,6 +8,7 @@ import { RECORD_NOUNS, deleteBlocker, type AnyRecord, type Collection, type Reco
 import { manualTransaction } from "@myfinancespace/core/session-ledger";
 import type { EntityRef, EquityActivity, EquityMarketInput, EquityPlan, EquityPlanKind, Transaction } from "@myfinancespace/core/types";
 import { DEFAULT_ACCOUNT_PREFERENCES, type AccountPreferences } from "@myfinancespace/core/preferences";
+import type { ExplainTopic } from "@myfinancespace/core/insights";
 import { CommandError, useAccount, useCommandChannel, useWorkspace } from "./data";
 
 /** A UUIDv7 for a record this client creates (Article 6). */
@@ -27,7 +28,9 @@ export type InspectTarget =
   | { kind: "new-equity-plan"; id: EquityPlanKind }
   | { kind: "edit-equity-plan"; id: string }
   | { kind: "equity-activity"; id: string; action: EquityActivity["kind"]; recordId?: string }
-  | { kind: "equity-inputs"; id: string };
+  | { kind: "equity-inputs"; id: string }
+  /** How a figure on the overview is worked out, or an insight in full (`key`: the insight or merchant). */
+  | { kind: "explain"; id: ExplainTopic; key?: string };
 
 /** The inspector target that adds a record to `collection`, optionally starting from `preset`. */
 export const addRecord = (collection: Collection, preset?: Record<string, unknown>): InspectTarget => ({
