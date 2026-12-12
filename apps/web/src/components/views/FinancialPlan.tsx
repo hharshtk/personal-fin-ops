@@ -14,10 +14,11 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { Money } from "@/components/ui/money";
-import { DateMark, InspectButton, PageHeader, Progress, Section, Tag } from "@/components/ui/primitives";
-import { AS_OF, goalProgress } from "@myfinancespace/core/data";
+import { DateMark, EmptyState, InspectButton, PageHeader, Progress, Section, Tag } from "@/components/ui/primitives";
 import { formatDate, fyLabel } from "@myfinancespace/core/format";
-import type { ISODate } from "@myfinancespace/core/types";
+import type { CashAccount, Goal, ISODate } from "@myfinancespace/core/types";
+import type { Workspace } from "@myfinancespace/core/workspace";
+import { useAccount, useWorkspace } from "@/components/workspace/data";
 
 type PlanArea = {
   id: string;
@@ -33,132 +34,169 @@ type PlanArea = {
   review?: { date: ISODate; task: string };
 };
 
-const emergency = goalProgress("g-emergency");
-const retirement = goalProgress("g-retire");
-const receivables = [
+const sourceClass = "inline-flex min-h-8 items-center rounded-sm text-sm font-medium text-pen underline-offset-4 hover:underline";
+
+/** Sample receivables, shown to the demonstration account only: the app doesn't record money owed to you yet. */
+const DEMO_RECEIVABLES = [
   { name: "Lumen Labs invoice #019", date: "2026-12-02", amount: 14750 },
   { name: "Work travel reimbursement", date: "2026-12-07", amount: 6250 },
 ];
 
-const sourceClass = "inline-flex min-h-8 items-center rounded-sm text-sm font-medium text-pen underline-offset-4 hover:underline";
+/**
+ * The planning areas for this workspace. Emergency fund and retirement come
+ * from the user's own goals of those kinds. The other areas describe records
+ * the app can't store yet (tax papers, receivables, payslips, nominees), so
+ * only the demonstration account shows them, as samples.
+ */
+function planAreas(ws: Workspace, isDemo: boolean): PlanArea[] {
+  const areas: PlanArea[] = [];
+  const goalOf = (kind: Goal["kind"]) => ws.goals.find((g) => g.kind === kind);
+  const categoryHref = (name: string) => {
+    const category = ws.categories.find((c) => c.name === name);
+    return category ? `/transactions?category=${category.id}&period=all` : undefined;
+  };
 
-const areas: PlanArea[] = [
-  {
-    id: "tax-records",
-    title: "Taxes & filing",
-    icon: FileText,
-    summary: fyLabel(AS_OF),
-    status: "2 records to collect",
-    tone: "amber",
-    description: "Gather records for your salary, consulting income and investments in one checklist.",
-    records: [
-      { name: "Salary slips", value: "On hand through November" },
-      { name: "Consulting TDS certificate", value: "To collect" },
-      { name: "Broker capital gains statement", value: "To collect" },
-    ],
-    sources: <>
-      <Link className={sourceClass} href="/transactions?category=freelance&period=all">Consulting transactions</Link>
-      <Link className={sourceClass} href="/reports">Reports</Link>
-    </>,
-    review: { date: "2026-11-27", task: "Review tax records" },
-  },
-  {
-    id: "receivables",
-    title: "Money owed to you",
-    icon: HandCoins,
-    summary: <Money value={receivables.reduce((total, record) => total + record.amount, 0)} className="num" />,
-    status: "2 payments pending",
-    description: "Track expected payments separately from cash already received.",
-    records: receivables.map(({ name, date, amount }) => ({
-      name,
-      detail: `Expected ${formatDate(date, "d MMM yyyy")}`,
-      value: <Money value={amount} className="num" />,
-    })),
-    sources: <Link className={sourceClass} href="/transactions?category=freelance&period=all">Received consulting payments</Link>,
-    review: { date: receivables[0].date, task: "Check consulting payment" },
-  },
-  {
-    id: "emergency-fund",
-    title: "Emergency fund",
-    icon: ShieldCheck,
-    summary: <><Money value={emergency.saved} compact="pref" className="num" /> set aside</>,
-    status: "Below target",
-    tone: "amber",
-    progress: emergency.ratio,
-    description: "The savings account and fixed deposit allocated to your emergency goal.",
-    records: [
-      { name: "Goal target", value: <Money value={emergency.goal.target} className="num" /> },
-      { name: "Still to set aside", value: <Money value={emergency.gap} className="num" /> },
-      { name: "Target date", value: formatDate(emergency.goal.targetDate) },
-    ],
-    sources: <>
-      <InspectButton className={sourceClass} target={{ kind: "goal", id: emergency.goal.id }}>Emergency fund goal</InspectButton>
-      <Link className={sourceClass} href="/accounts/hdfc-fd">Reserve fixed deposit</Link>
-      <Link className={sourceClass} href="/budget">Budget & cash flow</Link>
-    </>,
-    review: { date: "2026-12-03", task: "Review emergency reserve deposit" },
-  },
-  {
-    id: "retirement",
-    title: "Retirement",
-    icon: Landmark,
-    summary: <><Money value={retirement.saved} compact="pref" className="num" /> allocated</>,
-    status: "On plan",
-    tone: "green",
-    progress: retirement.ratio,
-    description: "Your retirement goal brings together EPF, PPF, NPS and earmarked mutual funds.",
-    records: [
-      { name: "Target in today’s money", value: <Money value={retirement.goal.target} className="num" /> },
-      { name: "Planned each month", value: <Money value={retirement.goal.monthlyPlan} className="num" /> },
-      { name: "Target date", value: formatDate(retirement.goal.targetDate) },
-    ],
-    sources: <>
-      <InspectButton className={sourceClass} target={{ kind: "goal", id: retirement.goal.id }}>Retirement goal</InspectButton>
-      <Link className={sourceClass} href="/investments">Investment holdings</Link>
-    </>,
-  },
-  {
-    id: "pay-benefits",
-    title: "Pay & benefits",
-    icon: BriefcaseBusiness,
-    summary: "Salary, EPF and equity",
-    status: "1 statement to review",
-    tone: "amber",
-    description: "See salary deposits alongside benefits that appear on your payslip or in separate accounts.",
-    records: [
-      { name: "November payslip", value: "On hand" },
-      { name: "Employer EPF contribution", value: "Review payroll statement" },
-      { name: "Employee stock plans", value: "See equity schedule" },
-    ],
-    sources: <>
-      <Link className={sourceClass} href="/transactions?category=salary&period=all">Salary transactions</Link>
-      <InspectButton className={sourceClass} target={{ kind: "holding", id: "epf" }}>EPF holding</InspectButton>
-      <Link className={sourceClass} href="/employee-equity">Employee equity</Link>
-    </>,
-  },
-  {
-    id: "estate",
-    title: "Estate & nominees",
-    icon: Wallet,
-    summary: "Bank, insurance and will records",
-    status: "2 items to review",
-    tone: "amber",
-    description: "Keep track of where key documents are held and which nominations need a review.",
-    records: [
-      { name: "Salary account nominee", value: "Recorded" },
-      { name: "Term life nominee", value: "Verify with insurer" },
-      { name: "Will and document location", value: "To record" },
-    ],
-    sources: <>
-      <Link className={sourceClass} href="/accounts/hdfc-sb">Salary account</Link>
-      <InspectButton className={sourceClass} target={{ kind: "policy", id: "term" }}>Term life policy</InspectButton>
-    </>,
-  },
-];
+  if (isDemo) {
+    const consulting = categoryHref("Freelance");
+    areas.push(
+      {
+        id: "tax-records",
+        title: "Taxes & filing",
+        icon: FileText,
+        summary: fyLabel(ws.today),
+        status: "2 records to collect",
+        tone: "amber",
+        description: "Gather records for your salary, consulting income and investments in one checklist.",
+        records: [
+          { name: "Salary slips", value: "On hand through November" },
+          { name: "Consulting TDS certificate", value: "To collect" },
+          { name: "Broker capital gains statement", value: "To collect" },
+        ],
+        sources: <>
+          {consulting && <Link className={sourceClass} href={consulting}>Consulting transactions</Link>}
+          <Link className={sourceClass} href="/reports">Reports</Link>
+        </>,
+        review: { date: "2026-11-27", task: "Review tax records" },
+      },
+      {
+        id: "receivables",
+        title: "Money owed to you",
+        icon: HandCoins,
+        summary: <Money value={DEMO_RECEIVABLES.reduce((sum, record) => sum + record.amount, 0)} className="num" />,
+        status: "2 payments pending",
+        description: "Track expected payments separately from cash already received.",
+        records: DEMO_RECEIVABLES.map(({ name, date, amount }) => ({
+          name,
+          detail: `Expected ${formatDate(date, "d MMM yyyy")}`,
+          value: <Money value={amount} className="num" />,
+        })),
+        sources: consulting ? <Link className={sourceClass} href={consulting}>Received consulting payments</Link> : null,
+        review: { date: DEMO_RECEIVABLES[0].date, task: "Check consulting payment" },
+      },
+    );
+  }
 
-const reviews = areas
-  .flatMap(({ id, review }) => review ? [{ id, ...review }] : [])
-  .sort((a, b) => a.date.localeCompare(b.date));
+  const emergencyGoal = goalOf("emergency");
+  if (emergencyGoal) {
+    const emergency = ws.goalProgress(emergencyGoal.id);
+    const deposits = emergencyGoal.allocations
+      .map((a) => (a.ref.kind === "account" ? ws.getAccount(a.ref.id) : undefined))
+      .filter((a) => a?.maturityDate) as CashAccount[];
+    const nextMaturity = deposits.map((a) => a.maturityDate!).filter((d) => d >= ws.today).sort()[0];
+    areas.push({
+      id: "emergency-fund",
+      title: "Emergency fund",
+      icon: ShieldCheck,
+      summary: <><Money value={emergency.saved} compact="pref" className="num" /> set aside</>,
+      status: emergencyGoal.status === "behind" ? "Below target" : "On plan",
+      tone: emergencyGoal.status === "behind" ? "amber" : "green",
+      progress: emergency.ratio,
+      description: "The accounts and deposits allocated to your emergency goal.",
+      records: [
+        { name: "Goal target", value: <Money value={emergencyGoal.target} className="num" /> },
+        { name: "Still to set aside", value: <Money value={Math.max(0, emergency.gap)} className="num" /> },
+        { name: "Target date", value: formatDate(emergencyGoal.targetDate) },
+      ],
+      sources: <>
+        <InspectButton className={sourceClass} target={{ kind: "goal", id: emergencyGoal.id }}>Emergency fund goal</InspectButton>
+        {deposits[0] && <Link className={sourceClass} href={`/accounts/${deposits[0].id}`}>Reserve deposit</Link>}
+        <Link className={sourceClass} href="/budget">Budget & cash flow</Link>
+      </>,
+      review: nextMaturity ? { date: nextMaturity, task: "Review emergency reserve deposit" } : undefined,
+    });
+  }
+
+  const retirementGoal = goalOf("retirement");
+  if (retirementGoal) {
+    const retirement = ws.goalProgress(retirementGoal.id);
+    areas.push({
+      id: "retirement",
+      title: "Retirement",
+      icon: Landmark,
+      summary: <><Money value={retirement.saved} compact="pref" className="num" /> allocated</>,
+      status: retirementGoal.status === "behind" ? "Below plan" : "On plan",
+      tone: retirementGoal.status === "behind" ? "amber" : "green",
+      progress: retirement.ratio,
+      description: "Your retirement goal brings together the holdings and accounts earmarked for it.",
+      records: [
+        { name: "Target in today’s money", value: <Money value={retirementGoal.target} className="num" /> },
+        { name: "Planned each month", value: <Money value={retirementGoal.monthlyPlan} className="num" /> },
+        { name: "Target date", value: formatDate(retirementGoal.targetDate) },
+      ],
+      sources: <>
+        <InspectButton className={sourceClass} target={{ kind: "goal", id: retirementGoal.id }}>Retirement goal</InspectButton>
+        <Link className={sourceClass} href="/investments">Investment holdings</Link>
+      </>,
+    });
+  }
+
+  if (isDemo) {
+    const salary = categoryHref("Salary");
+    const epf = ws.holdings.find((h) => h.name === "EPF");
+    const term = ws.policies.find((p) => p.kind === "term");
+    const salaryAccount = ws.cashAccounts.find((a) => a.role.startsWith("Salary account"));
+    areas.push(
+      {
+        id: "pay-benefits",
+        title: "Pay & benefits",
+        icon: BriefcaseBusiness,
+        summary: "Salary, EPF and equity",
+        status: "1 statement to review",
+        tone: "amber",
+        description: "See salary deposits alongside benefits that appear on your payslip or in separate accounts.",
+        records: [
+          { name: "November payslip", value: "On hand" },
+          { name: "Employer EPF contribution", value: "Review payroll statement" },
+          { name: "Employee stock plans", value: "See equity schedule" },
+        ],
+        sources: <>
+          {salary && <Link className={sourceClass} href={salary}>Salary transactions</Link>}
+          {epf && <InspectButton className={sourceClass} target={{ kind: "holding", id: epf.id }}>EPF holding</InspectButton>}
+          <Link className={sourceClass} href="/employee-equity">Employee equity</Link>
+        </>,
+      },
+      {
+        id: "estate",
+        title: "Estate & nominees",
+        icon: Wallet,
+        summary: "Bank, insurance and will records",
+        status: "2 items to review",
+        tone: "amber",
+        description: "Keep track of where key documents are held and which nominations need a review.",
+        records: [
+          { name: "Salary account nominee", value: "Recorded" },
+          { name: "Term life nominee", value: "Verify with insurer" },
+          { name: "Will and document location", value: "To record" },
+        ],
+        sources: <>
+          {salaryAccount && <Link className={sourceClass} href={`/accounts/${salaryAccount.id}`}>Salary account</Link>}
+          {term && <InspectButton className={sourceClass} target={{ kind: "policy", id: term.id }}>Term life policy</InspectButton>}
+        </>,
+      },
+    );
+  }
+  return areas;
+}
 
 function openArea(id: string) {
   const area = document.getElementById(id);
@@ -209,13 +247,28 @@ function PlanningArea({ area, initiallyOpen }: { area: PlanArea; initiallyOpen: 
 }
 
 export function FinancialPlan() {
+  const ws = useWorkspace();
+  const { profile } = useAccount();
+  const areas = planAreas(ws, profile.isDemo);
+  const reviews = areas
+    .flatMap(({ id, review }) => (review ? [{ id, ...review }] : []))
+    .sort((a, b) => a.date.localeCompare(b.date));
   return (
     <div className="@container">
       <PageHeader
         title="Financial plan"
         meta="Track money you’re expecting, reserves you’re building, and records you need to keep current."
-        actions={<p className="text-xs text-ink-3">Demonstration data as of {formatDate(AS_OF)}</p>}
+        actions={profile.isDemo ? <p className="text-xs text-ink-3">Demonstration data as of {formatDate(ws.today)}</p> : undefined}
       />
+      {areas.length === 0 ? (
+        <div className="mt-4 border-t border-rule px-4 md:px-6">
+          <EmptyState
+            icon={Landmark}
+            title="Nothing to plan yet"
+            body="Planning areas appear here once you have an emergency fund or retirement goal."
+          />
+        </div>
+      ) : (
       <div className="mt-4 grid border-t border-rule @4xl:grid-cols-[minmax(0,1fr)_16rem] @6xl:grid-cols-[minmax(0,1fr)_19rem]">
         <Section id="planning-areas" title="Planning areas" className="@4xl:border-r @4xl:border-rule">
           <div className="border-t border-rule">
@@ -223,6 +276,9 @@ export function FinancialPlan() {
           </div>
         </Section>
         <Section id="planning-reviews" title="Upcoming reviews" className="pb-2">
+          {reviews.length === 0 ? (
+            <p className="border-y border-rule px-4 py-3 text-sm text-ink-3 md:px-5">Nothing to review.</p>
+          ) : (
           <ol className="border-y border-rule">
             {reviews.map(({ id, date, task }) => (
               <li key={id} className="border-b border-rule last:border-b-0">
@@ -234,8 +290,10 @@ export function FinancialPlan() {
               </li>
             ))}
           </ol>
+          )}
         </Section>
       </div>
+      )}
     </div>
   );
 }

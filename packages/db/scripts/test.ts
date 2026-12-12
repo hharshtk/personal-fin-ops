@@ -9,12 +9,14 @@ import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { AS_OF } from "@myfinancespace/core/data";
-import type { EsopGrant, Transaction } from "@myfinancespace/core/types";
+import type { Commitment, EsopGrant, Transaction } from "@myfinancespace/core/types";
+import { DEFAULT_ACCOUNT_PREFERENCES } from "@myfinancespace/core/preferences";
+import { createAuth } from "../src/auth";
 import { StorageError } from "../src/errors";
 import { newId } from "../src/ids";
-import { createRepositories, inTransaction } from "../src/repositories";
-import { equityVestingTranches, transactions } from "../src/schema";
-import { seedDemoWorkspace } from "../src/seed/demo";
+import { createRepositories } from "../src/repositories";
+import { authAccounts, authSessions, equityVestingTranches, transactions } from "../src/schema";
+import { DEMO_EMAIL, DEMO_PASSWORD, seedDemoWorkspace } from "../src/seed/demo";
 import { verifyDemoWorkspace } from "../src/seed/verify";
 
 const pgCode = (error: unknown): string | undefined =>
@@ -40,7 +42,7 @@ async function main() {
     await migrate(db, { migrationsFolder: "./migrations" });
   });
 
-  const { userId, ids } = await inTransaction(db, seedDemoWorkspace);
+  const { userId, ids } = await db.transaction((tx) => seedDemoWorkspace(createRepositories(tx), tx));
   await step("the demo workspace seeds and reads back exactly as the fixtures", async () => {
     assert.deepEqual(await verifyDemoWorkspace(r, userId, ids), []);
   });
@@ -159,6 +161,99 @@ async function main() {
     const prefs = await r.users.preferences.update(userId, { numberSystem: "international", billReminderDays: 3 });
     assert.equal(prefs.numberSystem, "international");
     assert.deepEqual(await r.users.preferences.get(userId), prefs);
+  });
+
+  await step("a commitment with a first due date schedules its bills once, and rescheduling follows its new terms", async () => {
+    const rent: Commitment = {
+      id: newId(),
+      name: "Flat rent",
+      kind: "household",
+      amount: 25000,
+      variable: false,
+      cadence: "Monthly",
+      day: 31,
+      payFromId: hdfc,
+      autopay: false,
+      categoryId: ids.get("category", "groceries"),
+      startsOn: "2026-10-31",
+    };
+    assert.deepEqual(await r.commitments.create(userId, rent), rent);
+    const window = { from: "2026-10-01", to: "2027-01-31" };
+    const bills = async () =>
+      (await r.occurrences.listWithStatus(userId, { today: AS_OF, ...window })).filter((o) => o.commitmentId === rent.id);
+    assert.equal(await r.occurrences.schedule(userId, window), 4);
+    assert.equal(await r.occurrences.schedule(userId, window), 0, "a second run creates nothing");
+    assert.deepEqual(
+      (await bills()).map((o) => [o.date, o.amount]),
+      [
+        ["2026-10-31", 25000],
+        ["2026-11-30", 25000],
+        ["2026-12-31", 25000],
+        ["2027-01-31", 25000],
+      ],
+    );
+    const october = (await bills())[0];
+    await r.transactions.create(userId, { ...spend, id: newId(), amount: -25000, occurrenceId: october.id, commitmentId: rent.id });
+    assert.equal((await bills())[0].status, "paid");
+
+    // The rent goes up: unpaid bills from today follow the new amount, and the paid one stays.
+    const reschedule = async (patch: Partial<Commitment>) => {
+      await r.commitments.update(userId, rent.id, patch);
+      await r.occurrences.unschedule(userId, rent.id, { from: AS_OF });
+      await r.occurrences.schedule(userId, window);
+      return (await bills()).map((o) => [o.date, o.amount, o.status]);
+    };
+    assert.deepEqual(await reschedule({ amount: 27000 }), [
+      ["2026-10-31", 25000, "paid"],
+      ["2026-11-30", 27000, "due"],
+      ["2026-12-31", 27000, "due"],
+      ["2027-01-31", 27000, "due"],
+    ]);
+    // Moving the first due date later withdraws the unpaid bills before it.
+    assert.deepEqual(await reschedule({ startsOn: "2026-12-05", day: 5 }), [
+      ["2026-10-31", 25000, "paid"],
+      ["2026-12-05", 27000, "due"],
+      ["2027-01-05", 27000, "due"],
+    ]);
+  });
+
+  const auth = createAuth({ db, secret: "test-secret-that-is-at-least-32-characters", baseURL: "http://localhost:4000" });
+  const bearer = (token: string) => new Headers({ authorization: `Bearer ${token}` });
+  const apiStatus = (status: string) => (error: unknown) => (error as { status?: string }).status === status;
+  let tester = "";
+  await step("sign-up takes any email and a 3-character password, and sets up the account", async () => {
+    const { user, token } = await auth.api.signUpEmail({ body: { email: "Tester@Example.com", password: "123", name: "" } });
+    tester = user.id;
+    assert.match(user.id, /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/, "a UUIDv7");
+    assert.equal(user.email, "tester@example.com");
+    assert.equal(user.name, "tester", "a blank name becomes the part of the email before the @");
+    assert.ok(token, "sign-up signs the user in");
+    assert.deepEqual(await r.users.preferences.get(user.id), DEFAULT_ACCOUNT_PREFERENCES);
+    assert.equal((await r.users.get(user.id))?.displayName, "tester");
+  });
+
+  await step("sign-up refuses an email that already has an account", async () => {
+    await assert.rejects(auth.api.signUpEmail({ body: { email: "tester@example.com", password: "456", name: "Again" } }), apiStatus("UNPROCESSABLE_ENTITY"));
+  });
+
+  await step("sign-in checks the password and issues a bearer token that sign-out revokes", async () => {
+    await assert.rejects(auth.api.signInEmail({ body: { email: "tester@example.com", password: "wrong" } }), apiStatus("UNAUTHORIZED"));
+    const { token } = await auth.api.signInEmail({ body: { email: "tester@example.com", password: "123" } });
+    const session = await auth.api.getSession({ headers: bearer(token) });
+    assert.equal(session?.user.id, tester);
+    await auth.api.signOut({ headers: bearer(token) });
+    assert.equal(await auth.api.getSession({ headers: bearer(token) }), null);
+  });
+
+  await step("the demo account signs in with its development password", async () => {
+    const { user } = await auth.api.signInEmail({ body: { email: DEMO_EMAIL, password: DEMO_PASSWORD } });
+    assert.equal(user.id, userId);
+  });
+
+  await step("erasing a signed-up user removes their sign-in records too", async () => {
+    await r.users.erase(tester);
+    assert.equal((await db.select().from(authSessions).where(eq(authSessions.userId, tester))).length, 0);
+    assert.equal((await db.select().from(authAccounts).where(eq(authAccounts.userId, tester))).length, 0);
   });
 
   await step("erasing a user removes everything they own and nothing else", async () => {

@@ -1,6 +1,6 @@
-import { AS_OF, AS_OF_MONTH, CALENDAR_MONTHS, OCCURRENCES } from "@myfinancespace/core/data";
+import { AS_OF, AS_OF_MONTH, CALENDAR_MONTHS, OCCURRENCES, billFor } from "@myfinancespace/core/data";
 import { countLabel, formatDate, formatMoney, formatMonth, monthOf, relativeDays } from "@myfinancespace/core/format";
-import { billFor, billSummary, needsPayment, type Bill } from "@myfinancespace/core/payments";
+import { billSummary, needsPayment, type Bill } from "@myfinancespace/core/payments";
 import type { ISODate } from "@myfinancespace/core/types";
 import { space } from "@myfinancespace/tokens";
 import { router, useLocalSearchParams } from "expo-router";

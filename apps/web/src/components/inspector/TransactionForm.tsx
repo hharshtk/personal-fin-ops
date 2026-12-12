@@ -2,36 +2,68 @@
 
 import { useId, useState, type FormEvent } from "react";
 import type { PaymentMethod, Transaction } from "@myfinancespace/core/types";
-import { AS_OF, DATA_START_DATE, ledgerAccountName } from "@myfinancespace/core/data";
 import { formatMoney } from "@myfinancespace/core/format";
-import {
-  DRAFT_METHODS,
-  draftAccountIds,
-  draftAmount,
-  draftCategories,
-  planTransaction,
-  transactionDraft,
-  validateTransactionDraft,
-  withDraftKind,
-  type TransactionDraft,
-  type TransactionDraftErrors,
-} from "@myfinancespace/core/transactions";
-import { useLedger, useUI } from "@/components/workspace/state";
+import { DRAFT_METHODS, draftAmount, validateTransactionDraft, type TransactionDraft, type TransactionDraftErrors } from "@myfinancespace/core/transactions";
+import { Plus, Sparkles } from "lucide-react";
+import { addRecord, useLedger, useUI } from "@/components/workspace/state";
+import { useAddStarterCategories } from "@/components/records/Categories";
 import { cx } from "@/components/ui/cx";
+import { useWorkspace } from "@/components/workspace/data";
 
 export function TransactionForm({ editId, preset }: { editId?: string; preset?: Partial<Transaction> }) {
+  const ws = useWorkspace();
+  const { closeInspector, inspect } = useUI();
+  const starter = useAddStarterCategories();
+  const noAccounts = !ws.ledgerAccountIds.length;
+  const noCategories = !ws.draftCategories("expense").length && !ws.draftCategories("income").length;
+  if (noAccounts || noCategories) {
+    return (
+      <div className="px-5 py-4">
+        <h2 className="text-lg font-semibold text-ink">Add a transaction</h2>
+        <p className="mt-1 text-sm text-ink-3">
+          A transaction needs an account or card it moves through, and a category.{" "}
+          {noAccounts && noCategories ? "Your workspace has neither yet." : noAccounts ? "Your workspace has no accounts yet." : "Your workspace has no spending or income categories yet."}
+        </p>
+        <div className="mt-4 flex flex-wrap gap-2">
+          {noAccounts && (
+            <button type="button" className="btn btn-primary min-h-11 sm:min-h-0" onClick={() => inspect(addRecord("accounts"))}>
+              <Plus size={14} aria-hidden /> Add an account
+            </button>
+          )}
+          {noCategories && (
+            <button type="button" className={cx("btn min-h-11 sm:min-h-0", !noAccounts && "btn-primary")} onClick={starter.add}>
+              <Sparkles size={14} aria-hidden /> Add common categories
+            </button>
+          )}
+          {noCategories && (
+            <button type="button" className="btn min-h-11 sm:min-h-0" onClick={() => inspect(addRecord("categories"))}>
+              <Plus size={14} aria-hidden /> Add a category
+            </button>
+          )}
+          <button type="button" className="btn min-h-11 sm:min-h-0" onClick={closeInspector}>
+            Close
+          </button>
+        </div>
+      </div>
+    );
+  }
+  return <TransactionFormBody editId={editId} preset={preset} />;
+}
+
+function TransactionFormBody({ editId, preset }: { editId?: string; preset?: Partial<Transaction> }) {
+  const ws = useWorkspace();
   const { txns, addTxn, updateTxn } = useLedger();
   const { inspect, closeInspector, toast } = useUI();
   const existing = editId ? txns.find((t) => t.id === editId) : undefined;
   const uid = useId();
 
-  const [draft, setDraft] = useState(() => transactionDraft(AS_OF, existing ?? preset));
+  const [draft, setDraft] = useState(() => ws.transactionDraft(existing ?? preset));
   const { kind, amount, date, description, categoryId, accountId, toAccountId, method, note } = draft;
   const set = (patch: Partial<TransactionDraft>) => setDraft((d) => ({ ...d, ...patch }));
   const [errors, setErrors] = useState<TransactionDraftErrors>({});
   const [submitted, setSubmitted] = useState(false);
 
-  const validate = () => validateTransactionDraft(draft, { asOf: AS_OF, ledgerStart: DATA_START_DATE });
+  const validate = () => validateTransactionDraft(draft, { asOf: ws.today, ledgerStart: ws.ledgerStart });
 
   function submit(ev: FormEvent) {
     ev.preventDefault();
@@ -43,9 +75,10 @@ export function TransactionForm({ editId, preset }: { editId?: string; preset?: 
       document.getElementById(`${uid}-${first}`)?.focus();
       return;
     }
-    const payload = planTransaction(draft);
+    const payload = ws.planTransaction(draft);
     if (existing) {
-      updateTxn(existing.id, payload);
+      // A merge patch: fields the edit leaves out, such as a transfer's other account, are cleared.
+      updateTxn(existing.id, Object.fromEntries(Object.entries(payload).map(([key, value]) => [key, value ?? null])));
       toast({ message: "Transaction saved", tone: "success" });
       inspect({ kind: "transaction", id: existing.id });
     } else {
@@ -61,11 +94,11 @@ export function TransactionForm({ editId, preset }: { editId?: string; preset?: 
   return (
     <form onSubmit={submit} noValidate className="px-5 py-4">
       <h2 className="text-lg font-semibold text-ink">{existing ? "Edit transaction" : "Add a transaction"}</h2>
-      <p className="mt-1 text-sm text-ink-3">For cash spends and anything your bank statement doesn&apos;t show. It stays in this session only.</p>
+      <p className="mt-1 text-sm text-ink-3">For cash spends and anything your bank statement doesn&apos;t show.</p>
 
       <div className="seg mt-4" role="group" aria-label="Transaction type">
         {(["expense", "income", "transfer"] as const).map((k) => (
-          <button key={k} type="button" aria-pressed={kind === k} onClick={() => setDraft((d) => withDraftKind(d, k))}>
+          <button key={k} type="button" aria-pressed={kind === k} onClick={() => setDraft((d) => ws.withDraftKind(d, k))}>
             {k === "expense" ? "Money out" : k === "income" ? "Money in" : "Transfer"}
           </button>
         ))}
@@ -104,8 +137,8 @@ export function TransactionForm({ editId, preset }: { editId?: string; preset?: 
             type="date"
             className="input num"
             value={date}
-            min={DATA_START_DATE}
-            max={AS_OF}
+            min={ws.ledgerStart}
+            max={ws.today}
             onChange={(e) => set({ date: e.target.value })}
             aria-invalid={Boolean(err("date"))}
             aria-describedby={err("date") ? `${uid}-date-err` : undefined}
@@ -142,9 +175,9 @@ export function TransactionForm({ editId, preset }: { editId?: string; preset?: 
             {kind === "income" ? "Into account" : "From account"}
           </label>
           <select id={`${uid}-account`} className="select" value={accountId} onChange={(e) => set({ accountId: e.target.value })}>
-            {draftAccountIds(kind).map((id) => (
+            {ws.draftAccountIds(kind).map((id) => (
               <option key={id} value={id}>
-                {ledgerAccountName(id)}
+                {ws.ledgerAccountName(id)}
               </option>
             ))}
           </select>
@@ -163,9 +196,10 @@ export function TransactionForm({ editId, preset }: { editId?: string; preset?: 
               aria-invalid={Boolean(err("toAccount"))}
               aria-describedby={err("toAccount") ? `${uid}-toAccount-err` : undefined}
             >
-              {draftAccountIds(kind).map((id) => (
+              {!toAccountId && <option value="">Choose…</option>}
+              {ws.draftAccountIds(kind).map((id) => (
                 <option key={id} value={id}>
-                  {ledgerAccountName(id)}
+                  {ws.ledgerAccountName(id)}
                 </option>
               ))}
             </select>
@@ -180,13 +214,26 @@ export function TransactionForm({ editId, preset }: { editId?: string; preset?: 
             <label className="field-label" htmlFor={`${uid}-category`}>
               Category
             </label>
-            <select id={`${uid}-category`} className="select" value={categoryId} onChange={(e) => set({ categoryId: e.target.value })}>
-              {draftCategories(kind).map((c) => (
+            <select
+              id={`${uid}-category`}
+              className="select"
+              value={categoryId}
+              onChange={(e) => set({ categoryId: e.target.value })}
+              aria-invalid={Boolean(err("category"))}
+              aria-describedby={err("category") ? `${uid}-category-err` : undefined}
+            >
+              {!ws.draftCategories(kind).length && <option value="">No {kind === "income" ? "income" : "spending"} categories</option>}
+              {ws.draftCategories(kind).map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
                 </option>
               ))}
             </select>
+            {err("category") && (
+              <p id={`${uid}-category-err`} className="mt-1 text-xs text-red">
+                {err("category")}
+              </p>
+            )}
           </div>
         )}
 

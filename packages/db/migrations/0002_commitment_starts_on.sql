@@ -1,0 +1,1 @@
+ALTER TABLE "commitments" ADD COLUMN "starts_on" date;

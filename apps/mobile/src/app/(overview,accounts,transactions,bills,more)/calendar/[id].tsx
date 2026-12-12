@@ -1,6 +1,6 @@
-import { AS_OF, entityName, getCategory, getCommitment, ledgerAccountName, ledgerAccountShort, OCCURRENCES } from "@myfinancespace/core/data";
+import { AS_OF, entityName, getCategory, getCommitment, ledgerAccountName, ledgerAccountShort, OCCURRENCES, billFor, earlierOccurrences, paymentFor } from "@myfinancespace/core/data";
 import { diffDays, formatDate, formatMoney } from "@myfinancespace/core/format";
-import { billFor, earlierOccurrences, needsPayment, paymentFor } from "@myfinancespace/core/payments";
+import { needsPayment } from "@myfinancespace/core/payments";
 import { space } from "@myfinancespace/tokens";
 import { useLocalSearchParams } from "expo-router";
 import { ScrollView, StyleSheet, View } from "react-native";

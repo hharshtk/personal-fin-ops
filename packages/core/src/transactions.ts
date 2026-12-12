@@ -2,10 +2,22 @@
  * Rules for listing transactions (periods, type groups, totals) and for the
  * ones a user enters (drafts, validation).
  */
-import { CATEGORIES, amountFor, getCard, getCategory, ledgerAccountIds, ledgerAccountName } from "./data";
 import { addDays, addMonths, formatDate, monthOf, parts } from "./format";
-import type { NewTransaction } from "./payments";
-import type { Category, ISODate, PaymentMethod, Transaction, TxnType } from "./types";
+import type { ISODate, PaymentMethod, Transaction, TxnType } from "./types";
+
+/** A transaction before it is stored: the store assigns `source` and `status`, the client the `id`. */
+export type NewTransaction = Omit<Transaction, "id" | "source" | "status">;
+
+/** Signed amount from the point of view of `accountId` (+ money in, − money out). */
+export function amountFor(t: Transaction, accountId: string): number {
+  if (t.accountId === accountId) return t.amount;
+  if (t.counterpartyId === accountId) return -t.amount;
+  return 0;
+}
+
+export function touches(t: Transaction, accountId: string) {
+  return t.accountId === accountId || t.counterpartyId === accountId;
+}
 
 /* ───────────── Listing ───────────── */
 
@@ -59,7 +71,7 @@ export function periodRange(
   }
 }
 
-const TYPE_GROUPS: Record<string, readonly TxnType[]> = {
+export const TYPE_GROUPS: Record<string, readonly TxnType[]> = {
   in: ["income", "dividend", "interest", "refund"],
   spending: ["expense"],
   commitments: ["emi", "investment"],
@@ -77,7 +89,13 @@ export function isInternalTransaction(t: Transaction): boolean {
   return inTypeGroup(t, "transfers");
 }
 
-export function filterTransactions(txns: Transaction[], filter: TxnFilter, [from, to]: [ISODate, ISODate]): Transaction[] {
+/** `categoryName` lets a search match category names as well as descriptions and notes. */
+export function filterTransactions(
+  txns: Transaction[],
+  filter: TxnFilter,
+  [from, to]: [ISODate, ISODate],
+  categoryName: (categoryId: string) => string,
+): Transaction[] {
   const needle = (filter.query ?? "").trim().toLowerCase();
   return txns.filter(
     (t) =>
@@ -89,7 +107,7 @@ export function filterTransactions(txns: Transaction[], filter: TxnFilter, [from
       (!needle ||
         t.description.toLowerCase().includes(needle) ||
         (t.note ?? "").toLowerCase().includes(needle) ||
-        getCategory(t.categoryId).name.toLowerCase().includes(needle)),
+        categoryName(t.categoryId).toLowerCase().includes(needle)),
   );
 }
 
@@ -130,56 +148,18 @@ export interface TransactionDraft {
   note: string;
 }
 
-export type TransactionDraftErrors = Partial<Record<"amount" | "description" | "date" | "toAccount", string>>;
+export type TransactionDraftErrors = Partial<Record<"amount" | "description" | "date" | "toAccount" | "account" | "category", string>>;
 
 /** Payment methods a user can choose. Others only arrive from bank statements. */
 export const DRAFT_METHODS: readonly PaymentMethod[] = ["UPI", "Card", "Netbanking", "NEFT", "IMPS", "Cash", "Auto-debit"];
 
 const MAX_AMOUNT = 1e8;
-const DEFAULT_ACCOUNT = "icici-sb";
-const DEFAULT_TO_ACCOUNT = "idfc-sb";
 
-const defaultCategory = (kind: TransactionKind) => (kind === "income" ? "freelance" : "groceries");
-
-function kindOf(t: Partial<Transaction>): TransactionKind {
+/** Which kind of entry an existing transaction is, for editing it in the form. */
+export function draftKindOf(t: Partial<Transaction>): TransactionKind {
   if (!t.type) return "expense";
   if (TYPE_GROUPS.in.includes(t.type)) return "income";
   return TYPE_GROUPS.transfers.includes(t.type) ? "transfer" : "expense";
-}
-
-/** A draft to start from: empty, prefilled, or an existing transaction to edit. */
-export function transactionDraft(asOf: ISODate, from: Partial<Transaction> = {}): TransactionDraft {
-  const kind = kindOf(from);
-  return {
-    kind,
-    amount: from.amount ? String(Math.abs(from.amount)) : "",
-    date: from.date ?? asOf,
-    description: from.description ?? "",
-    categoryId: from.categoryId ?? defaultCategory(kind),
-    accountId: from.accountId ?? DEFAULT_ACCOUNT,
-    toAccountId: from.counterpartyId ?? DEFAULT_TO_ACCOUNT,
-    method: from.method ?? "UPI",
-    note: from.note ?? "",
-  };
-}
-
-/** Accounts a draft of this kind can use. Income can't be paid into a credit card. */
-export function draftAccountIds(kind: TransactionKind): string[] {
-  return ledgerAccountIds.filter((id) => kind !== "income" || !getCard(id));
-}
-
-export function draftCategories(kind: TransactionKind): Category[] {
-  return CATEGORIES.filter((c) => (kind === "income" ? c.group === "income" : c.group === "essentials" || c.group === "lifestyle"));
-}
-
-/** Switch kind, replacing any choice the new kind doesn't allow. */
-export function withDraftKind(draft: TransactionDraft, kind: TransactionKind): TransactionDraft {
-  return {
-    ...draft,
-    kind,
-    categoryId: defaultCategory(kind),
-    accountId: draftAccountIds(kind).includes(draft.accountId) ? draft.accountId : DEFAULT_ACCOUNT,
-  };
 }
 
 export function draftAmount(draft: TransactionDraft): number {
@@ -194,27 +174,16 @@ export function validateTransactionDraft(draft: TransactionDraft, { asOf, ledger
   else if (n > MAX_AMOUNT) e.amount = "That's more than ₹10 crore. Check the amount.";
   if (!draft.description.trim() && draft.kind !== "transfer") e.description = "Add who you paid or who paid you.";
   if (!draft.date) e.date = "Pick a date.";
-  else if (draft.date > asOf) e.date = `Date can't be after ${asOf.split("-").reverse().join("-")}, the data's as-of date.`;
-  else if (draft.date < ledgerStart) e.date = `The demo ledger starts on ${formatDate(ledgerStart, "d MMM yyyy")}.`;
-  if (draft.kind === "transfer" && draft.toAccountId === draft.accountId) e.toAccount = "Choose a different account to move money to.";
+  else if (draft.date > asOf) e.date = `Date can't be after today, ${formatDate(asOf, "d MMM yyyy")}.`;
+  else if (draft.date < ledgerStart) e.date = `Your ledger starts on ${formatDate(ledgerStart, "d MMM yyyy")}.`;
+  if (!draft.accountId) e.account = "Choose an account.";
+  if (draft.kind === "transfer") {
+    if (!draft.toAccountId) e.toAccount = "Add a second account or card to move money between them.";
+    else if (draft.toAccountId === draft.accountId) e.toAccount = "Choose a different account to move money to.";
+  } else if (!draft.categoryId) {
+    e.category = draft.kind === "income" ? "Add an income category first, such as Salary." : "Add a spending category first, such as Groceries.";
+  }
   return e;
-}
-
-/** The transaction a valid draft describes. */
-export function planTransaction(draft: TransactionDraft): NewTransaction {
-  const n = Math.round(draftAmount(draft) * 100) / 100;
-  const transfer = draft.kind === "transfer";
-  return {
-    date: draft.date,
-    description: draft.description.trim() || `To ${ledgerAccountName(draft.toAccountId, { withMask: false })}`,
-    amount: draft.kind === "income" ? n : -n,
-    type: draft.kind,
-    categoryId: transfer ? "transfer" : draft.categoryId,
-    accountId: draft.accountId,
-    counterpartyId: transfer ? draft.toAccountId : undefined,
-    method: draft.method,
-    note: draft.note.trim() || undefined,
-  };
 }
 
 /** Only the user's own entries can be deleted. The rest come from bank statements. */

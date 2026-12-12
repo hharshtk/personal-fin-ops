@@ -1,6 +1,5 @@
-import { AS_OF, attentionItems, dataNote, netWorthChange, netWorthNow } from "@myfinancespace/core/data";
+import { AS_OF, attentionItems, dataNote, netWorthChange, netWorthNow, upcomingBills } from "@myfinancespace/core/data";
 import { countLabel, formatLongDate, formatMonth, fyLabel } from "@myfinancespace/core/format";
-import { upcomingBills } from "@myfinancespace/core/payments";
 import { space } from "@myfinancespace/tokens";
 import { ScrollView, StyleSheet, View } from "react-native";
 import { AppText } from "@/components/AppText";
@@ -33,7 +32,7 @@ export default function Overview() {
             Net worth
           </AppText>
           <Money value={position.netWorth} compact size="3xl" weight="700" selectable />
-          <Delta value={change.amount} pct={change.pct} since={formatMonth(change.sinceMonth, "MMMM")} />
+          <Delta value={change.amount} pct={change.pct} since={change.sinceMonth ? formatMonth(change.sinceMonth, "MMMM") : undefined} />
         </View>
         <View style={[styles.figures, { borderTopColor: palette.rule }]}>
           <Figure label="Assets" value={position.assets} />

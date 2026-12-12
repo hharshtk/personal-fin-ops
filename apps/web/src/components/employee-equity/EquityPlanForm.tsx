@@ -2,11 +2,11 @@
 
 import { useState, type FormEvent } from "react";
 import { Plus, X } from "lucide-react";
-import { AS_OF } from "@myfinancespace/core/data";
 import { EQUITY_CURRENCIES, EQUITY_MAX_UNITS, validateEquityPlan } from "@myfinancespace/core/employee-equity";
 import type { EquityMarket, EquityPlan, EquityPlanKind } from "@myfinancespace/core/types";
 import { useEmployeeEquity, useUI } from "@/components/workspace/state";
 import { EquityDate, EquityField, EquityFormFooter, EquityNumber, fieldNumber, fieldText, newEquityId } from "./EquityFields";
+import { useWorkspace } from "@/components/workspace/data";
 
 export function EquityPlanForm({ id, initialKind = "esop" }: { id?: string; initialKind?: EquityPlanKind }) {
   const { plans } = useEmployeeEquity();
@@ -16,6 +16,7 @@ export function EquityPlanForm({ id, initialKind = "esop" }: { id?: string; init
 }
 
 function PlanFields({ plan, initialKind }: { plan?: EquityPlan; initialKind: EquityPlanKind }) {
+  const ws = useWorkspace();
   const { savePlan } = useEmployeeEquity();
   const { inspect, inspectorBack, closeInspector, toast } = useUI();
   const [kind, setKind] = useState(plan?.kind ?? initialKind);
@@ -58,7 +59,7 @@ function PlanFields({ plan, initialKind }: { plan?: EquityPlan; initialKind: Equ
       purchaseDates: purchaseIds.map((id) => ({ id, scheduledOn: fieldText(data, `purchase-${id}`) })),
       activity: plan?.kind === "espp" ? plan.activity : [],
     };
-    const validation = validateEquityPlan(updated, AS_OF);
+    const validation = validateEquityPlan(updated, ws.today);
     setError(validation);
     if (validation) return;
     savePlan(updated);
@@ -96,12 +97,12 @@ function PlanFields({ plan, initialKind }: { plan?: EquityPlan; initialKind: Equ
         {currencyLocked && <p className="text-xs text-ink-3">Recorded activity uses {currency}.</p>}
         {kind === "esop" ? (
           <div className="grid grid-cols-2 gap-3">
-            <EquityDate label="Grant date" name="grant-date" value={plan?.kind === "esop" ? plan.grantedOn : AS_OF} max={AS_OF} />
+            <EquityDate label="Grant date" name="grant-date" value={plan?.kind === "esop" ? plan.grantedOn : ws.today} max={ws.today} />
             <EquityNumber label={`Exercise price (${currency})`} name="strike" value={plan?.kind === "esop" ? plan.strikePrice : undefined} allowZero />
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-3">
-            <EquityDate label="Period start" name="start" value={plan?.kind === "espp" ? plan.startsOn : AS_OF} />
+            <EquityDate label="Period start" name="start" value={plan?.kind === "espp" ? plan.startsOn : ws.today} />
             <EquityDate label="Period end" name="end" value={plan?.kind === "espp" ? plan.endsOn : undefined} />
           </div>
         )}

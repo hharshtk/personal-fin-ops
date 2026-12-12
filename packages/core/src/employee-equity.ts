@@ -1,4 +1,4 @@
-import type { EquityActivity, EquityMarketInput, EquityPlan, EsopGrant, EsppPeriod, ISODate } from "./types";
+import type { EquityActivity, EquityMarket, EquityMarketInput, EquityPlan, EsopGrant, EsppPeriod, ISODate } from "./types";
 import { CURRENCY_CODES } from "./currencies";
 import { formatDate, fromUTC, toUTC } from "./format";
 
@@ -234,4 +234,82 @@ export function upsertEquityPlan(plans: readonly EquityPlan[], plan: EquityPlan)
 /** A market input is unique per kind, key and date; saving one replaces any match. */
 export function upsertEquityInput(inputs: readonly EquityMarketInput[], input: EquityMarketInput): EquityMarketInput[] {
   return [...inputs.filter((entry) => entry.kind !== input.kind || entry.key !== input.key || entry.date !== input.date), input];
+}
+
+/* ───────────── Reading untrusted input (the server, before validating) ───────────── */
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const str = (v: unknown) => (typeof v === "string" ? v.trim() : undefined);
+const optStr = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+const numOf = (v: unknown) => (typeof v === "number" ? v : NaN);
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const uuid = (v: unknown) => (typeof v === "string" && UUID.test(v) ? v.toLowerCase() : undefined);
+
+function readActivity(v: unknown): EquityActivity | undefined {
+  if (!isObj(v)) return undefined;
+  const id = uuid(v.id);
+  const date = str(v.date);
+  if (!id || !date) return undefined;
+  switch (v.kind) {
+    case "exercise": {
+      const trancheId = uuid(v.trancheId);
+      return trancheId ? { id, date, kind: "exercise", trancheId, options: numOf(v.options), price: numOf(v.price) } : undefined;
+    }
+    case "contribution":
+      return { id, date, kind: "contribution", amount: numOf(v.amount) };
+    case "purchase": {
+      const purchaseDateId = uuid(v.purchaseDateId);
+      return purchaseDateId ? { id, date, kind: "purchase", purchaseDateId, shares: numOf(v.shares), price: numOf(v.price) } : undefined;
+    }
+    case "sale":
+      return { id, date, kind: "sale", shares: numOf(v.shares), price: numOf(v.price) };
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * An equity plan from untrusted JSON, keeping only the fields a plan has, or
+ * undefined when its shape is wrong. Run `validateEquityPlan` on the result.
+ */
+export function readEquityPlan(input: unknown): EquityPlan | undefined {
+  if (!isObj(input)) return undefined;
+  const id = uuid(input.id);
+  const market: EquityMarket | undefined = input.market === "indian" || input.market === "foreign" ? input.market : undefined;
+  if (!id || !market || !Array.isArray(input.activity)) return undefined;
+  const activity = input.activity.map(readActivity);
+  if (activity.some((a) => !a)) return undefined;
+  const base = {
+    id,
+    employer: str(input.employer) ?? "",
+    name: str(input.name) ?? "",
+    ticker: optStr(input.ticker),
+    exchange: optStr(input.exchange),
+    market,
+    currency: str(input.currency) ?? "",
+  };
+  if (input.kind === "esop") {
+    if (!Array.isArray(input.tranches)) return undefined;
+    const tranches = input.tranches.map((t) => (isObj(t) && uuid(t.id) ? { id: uuid(t.id)!, vestsOn: str(t.vestsOn) ?? "", expiresOn: str(t.expiresOn) ?? "", options: numOf(t.options) } : undefined));
+    if (tranches.some((t) => !t) || activity.some((a) => a!.kind !== "exercise" && a!.kind !== "sale")) return undefined;
+    const grant: EsopGrant = { ...base, kind: "esop", grantedOn: str(input.grantedOn) ?? "", strikePrice: numOf(input.strikePrice), tranches: tranches as EsopGrant["tranches"], activity: activity as EsopGrant["activity"] };
+    return grant;
+  }
+  if (input.kind === "espp") {
+    if (!Array.isArray(input.purchaseDates)) return undefined;
+    const purchaseDates = input.purchaseDates.map((d) => (isObj(d) && uuid(d.id) ? { id: uuid(d.id)!, scheduledOn: str(d.scheduledOn) ?? "" } : undefined));
+    if (purchaseDates.some((d) => !d) || activity.some((a) => a!.kind === "exercise")) return undefined;
+    const period: EsppPeriod = { ...base, kind: "espp", startsOn: str(input.startsOn) ?? "", endsOn: str(input.endsOn) ?? "", purchaseDates: purchaseDates as EsppPeriod["purchaseDates"], activity: activity as EsppPeriod["activity"] };
+    return period;
+  }
+  return undefined;
+}
+
+/** A share price or exchange rate from untrusted JSON, or undefined. Run `validateEquityInput` on the result. */
+export function readEquityInput(input: unknown): EquityMarketInput | undefined {
+  if (!isObj(input) || (input.kind !== "price" && input.kind !== "fx")) return undefined;
+  const key = str(input.key);
+  const date = str(input.date);
+  if (!key || key.length > 80 || !date) return undefined;
+  return { kind: input.kind, key, date, value: numOf(input.value) };
 }

@@ -1,6 +1,6 @@
-import { TRANSACTIONS } from "@myfinancespace/core/data";
+import { TRANSACTIONS, paidOccurrenceIds, planOccurrencePayment } from "@myfinancespace/core/data";
 import { formatMoney } from "@myfinancespace/core/format";
-import { paidOccurrenceIds, planOccurrencePayment, type NewTransaction } from "@myfinancespace/core/payments";
+import type { NewTransaction } from "@myfinancespace/core/payments";
 import {
   createTransaction,
   deleteTransaction,

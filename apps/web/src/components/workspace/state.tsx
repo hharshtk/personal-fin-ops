@@ -1,65 +1,19 @@
 "use client";
 
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
-import type { EntityRef, EquityActivity, EquityMarketInput, EquityPlan, EquityPlanKind, Transaction } from "@myfinancespace/core/types";
-import { EQUITY_MARKET_INPUTS, EQUITY_PLANS, TRANSACTIONS } from "@myfinancespace/core/data";
-import { upsertEquityInput, upsertEquityPlan } from "@myfinancespace/core/employee-equity";
+import type { Command } from "@myfinancespace/core/commands";
+import { storedRecord } from "@myfinancespace/core/commands";
 import { uuidv7 } from "@myfinancespace/core/ids";
-import { paidOccurrenceIds } from "@myfinancespace/core/payments";
-import {
-  EMPTY_SESSION,
-  createTransaction,
-  deleteTransaction,
-  manualTransaction,
-  restoreTransaction,
-  sessionChangeCount,
-  sessionTransactions,
-  updateTransaction,
-} from "@myfinancespace/core/session-ledger";
+import { RECORD_NOUNS, deleteBlocker, type AnyRecord, type Collection, type RecordTypes } from "@myfinancespace/core/records";
+import { manualTransaction } from "@myfinancespace/core/session-ledger";
+import type { EntityRef, EquityActivity, EquityMarketInput, EquityPlan, EquityPlanKind, Transaction } from "@myfinancespace/core/types";
 import { DEFAULT_ACCOUNT_PREFERENCES, type AccountPreferences } from "@myfinancespace/core/preferences";
+import { CommandError, useAccount, useCommandChannel, useWorkspace } from "./data";
 
-/* ───────────── Preferences (session only) ───────────── */
-
-/** Account-level preferences (Article 11). The type and the defaults live in the core. */
-export type Prefs = AccountPreferences;
-
-const DEFAULT_PREFS: Prefs = DEFAULT_ACCOUNT_PREFERENCES;
-
-interface PrefsCtx {
-  prefs: Prefs;
-  setPref: <K extends keyof Prefs>(key: K, value: Prefs[K]) => void;
-  resetPrefs: () => void;
+/** A UUIDv7 for a record this client creates (Article 6). */
+export function newRecordId() {
+  return uuidv7(Date.now(), crypto.getRandomValues(new Uint8Array(10)));
 }
-const PrefsContext = createContext<PrefsCtx | null>(null);
-
-/* ───────────── Ledger (base data + this session's edits) ───────────── */
-
-interface LedgerCtx {
-  txns: Transaction[];
-  addTxn: (t: Omit<Transaction, "id" | "source" | "status">) => Transaction;
-  updateTxn: (id: string, patch: Partial<Transaction>) => void;
-  deleteTxn: (id: string) => void;
-  restoreTxn: (t: Transaction) => void;
-  paidOccurrences: Set<string>;
-  sessionChanges: number;
-  resetSession: () => void;
-}
-const LedgerContext = createContext<LedgerCtx | null>(null);
-
-interface EquitySession {
-  plans: EquityPlan[];
-  inputs: EquityMarketInput[];
-  changes: number;
-}
-
-interface EquityCtx extends EquitySession {
-  savePlan: (plan: EquityPlan) => void;
-  saveInput: (input: EquityMarketInput) => void;
-  resetEquity: () => void;
-}
-
-const BASE_EQUITY: EquitySession = { plans: EQUITY_PLANS, inputs: EQUITY_MARKET_INPUTS, changes: 0 };
-const EquityContext = createContext<EquityCtx | null>(null);
 
 /* ───────────── UI (inspector, palette, toasts) ───────────── */
 
@@ -67,11 +21,24 @@ export type InspectTarget =
   | EntityRef
   | { kind: "new-transaction"; id: string; preset?: Partial<Transaction> }
   | { kind: "edit-transaction"; id: string }
+  /** Adding a record (`id` is `new-<collection>`) or editing one (`recordId`). */
+  | { kind: "record-form"; id: string; collection: Collection; recordId?: string; preset?: Record<string, unknown> }
   | { kind: "equity-plan"; id: string }
   | { kind: "new-equity-plan"; id: EquityPlanKind }
   | { kind: "edit-equity-plan"; id: string }
   | { kind: "equity-activity"; id: string; action: EquityActivity["kind"]; recordId?: string }
   | { kind: "equity-inputs"; id: string };
+
+/** The inspector target that adds a record to `collection`, optionally starting from `preset`. */
+export const addRecord = (collection: Collection, preset?: Record<string, unknown>): InspectTarget => ({
+  kind: "record-form",
+  id: `new-${collection}`,
+  collection,
+  preset,
+});
+
+/** The inspector target that edits a record. */
+export const editRecord = (collection: Collection, recordId: string): InspectTarget => ({ kind: "record-form", id: recordId, collection, recordId });
 
 export interface Toast {
   id: number;
@@ -101,51 +68,8 @@ const UIContext = createContext<UICtx | null>(null);
 
 let toastSeq = 0;
 
+/** Inspector, palette, navigation and toasts. Records and preferences live in `WorkspaceDataProvider` and save through the API. */
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
-  const [equitySession, setEquitySession] = useState(BASE_EQUITY);
-  const equity = useMemo<EquityCtx>(() => ({
-    ...equitySession,
-    savePlan: (plan) => setEquitySession((session) => ({
-      ...session,
-      plans: upsertEquityPlan(session.plans, plan),
-      changes: session.changes + 1,
-    })),
-    saveInput: (input) => setEquitySession((session) => ({
-      ...session,
-      inputs: upsertEquityInput(session.inputs, input),
-      changes: session.changes + 1,
-    })),
-    resetEquity: () => setEquitySession(BASE_EQUITY),
-  }), [equitySession]);
-
-  const [prefs, setPrefs] = useState<Prefs>(DEFAULT_PREFS);
-  const setPref = useCallback(<K extends keyof Prefs>(key: K, value: Prefs[K]) => {
-    setPrefs((p) => ({ ...p, [key]: value }));
-  }, []);
-  const resetPrefs = useCallback(() => setPrefs(DEFAULT_PREFS), []);
-
-  const [session, setSession] = useState(EMPTY_SESSION);
-  const txns = useMemo(() => sessionTransactions(session, TRANSACTIONS), [session]);
-  const paidOccurrences = useMemo(() => paidOccurrenceIds(txns), [txns]);
-
-  const ledger = useMemo<LedgerCtx>(
-    () => ({
-      txns,
-      addTxn: (t) => {
-        const txn = manualTransaction(uuidv7(Date.now(), crypto.getRandomValues(new Uint8Array(10))), t);
-        setSession((s) => createTransaction(s, txn));
-        return txn;
-      },
-      updateTxn: (id, patch) => setSession((s) => updateTransaction(s, id, patch)),
-      deleteTxn: (id) => setSession((s) => deleteTransaction(s, id)),
-      restoreTxn: (t) => setSession((s) => restoreTransaction(s, t.id)),
-      paidOccurrences,
-      sessionChanges: sessionChangeCount(session),
-      resetSession: () => setSession(EMPTY_SESSION),
-    }),
-    [txns, paidOccurrences, session],
-  );
-
   const [stack, setStack] = useState<InspectTarget[]>([]);
   const inspector = stack.length ? stack[stack.length - 1] : null;
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -159,7 +83,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       toastSeq += 1;
       const id = toastSeq;
       setToasts((ts) => [...ts.slice(-2), { ...t, id }]);
-      window.setTimeout(() => dismissToast(id), 5000);
+      window.setTimeout(() => dismissToast(id), t.tone === "critical" ? 9000 : 5000);
     },
     [dismissToast],
   );
@@ -184,36 +108,133 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [inspector, stack.length, paletteOpen, shortcutsOpen, navOpen, toasts, toast, dismissToast],
   );
 
-  const prefsValue = useMemo(() => ({ prefs, setPref, resetPrefs }), [prefs, setPref, resetPrefs]);
-
-  return (
-    <PrefsContext.Provider value={prefsValue}>
-      <LedgerContext.Provider value={ledger}>
-        <EquityContext.Provider value={equity}>
-          <UIContext.Provider value={ui}>{children}</UIContext.Provider>
-        </EquityContext.Provider>
-      </LedgerContext.Provider>
-    </PrefsContext.Provider>
-  );
+  return <UIContext.Provider value={ui}>{children}</UIContext.Provider>;
 }
 
-export function usePrefs() {
-  const ctx = useContext(PrefsContext);
-  if (!ctx) throw new Error("usePrefs outside WorkspaceProvider");
-  return ctx;
-}
-export function useLedger() {
-  const ctx = useContext(LedgerContext);
-  if (!ctx) throw new Error("useLedger outside WorkspaceProvider");
-  return ctx;
-}
-export function useEmployeeEquity() {
-  const ctx = useContext(EquityContext);
-  if (!ctx) throw new Error("useEmployeeEquity outside WorkspaceProvider");
-  return ctx;
-}
 export function useUI() {
   const ctx = useContext(UIContext);
   if (!ctx) throw new Error("useUI outside WorkspaceProvider");
   return ctx;
+}
+
+/* ───────────── Commands ───────────── */
+
+/**
+ * Sends a command and reports a refusal in a toast. The change shows at once;
+ * if the server refuses it, the records are read again and it disappears.
+ * Resolves to whether the server accepted it.
+ */
+export function useSend() {
+  const { send } = useCommandChannel();
+  const { toast } = useUI();
+  return useCallback(
+    (command: Command) =>
+      send(command).then(
+        () => true,
+        (error: unknown) => {
+          toast({ message: error instanceof CommandError ? error.message : "That change wasn’t saved. Try again.", tone: "critical" });
+          return false;
+        },
+      ),
+    [send, toast],
+  );
+}
+
+/** Create, update, delete and restore any record (`@myfinancespace/core/records`), saved through the API. */
+export function useRecords() {
+  const ws = useWorkspace();
+  const { records } = useCommandChannel();
+  const send = useSend();
+  const { toast } = useUI();
+
+  return useMemo(
+    () => ({
+      /** The record as stored, to edit it. */
+      get: <C extends Collection>(collection: C, id: string): RecordTypes[C] | undefined => storedRecord(records, collection, id, ws.today),
+      create: (collection: Collection, record: AnyRecord) => send({ type: "create", collection, record }),
+      update: (collection: Collection, id: string, patch: Record<string, unknown>) => send({ type: "update", collection, id, patch }),
+      /** Why the record can't be deleted yet, if anything still uses it. */
+      deleteBlocker: (collection: Collection, id: string) => deleteBlocker(records, collection, id),
+      /**
+       * Deletes the record, with Undo in the toast. When other records still
+       * use it, says so instead and deletes nothing. Returns whether it went.
+       */
+      remove: (collection: Collection, id: string, { label }: { label?: string } = {}) => {
+        const blocker = deleteBlocker(records, collection, id);
+        if (blocker) {
+          toast({ message: blocker, tone: "critical" });
+          return false;
+        }
+        const record = storedRecord(records, collection, id, ws.today);
+        if (!record) return false;
+        void send({ type: "delete", collection, id });
+        const noun = RECORD_NOUNS[collection];
+        toast({
+          message: `${label ?? noun.charAt(0).toUpperCase() + noun.slice(1)} deleted`,
+          action: { label: "Undo", run: () => void send({ type: "restore", collection, id, record }) },
+        });
+        return true;
+      },
+    }),
+    [records, ws.today, send, toast],
+  );
+}
+
+/* ───────────── Preferences ───────────── */
+
+/** Account-level preferences (Article 11). The type and the defaults live in the core. */
+export type Prefs = AccountPreferences;
+
+/** The account's preferences. A change saves to the account at once, and syncs to its other devices. */
+export function usePrefs() {
+  const { preferences } = useAccount();
+  const send = useSend();
+  const prefs = useMemo<Prefs>(() => ({ ...DEFAULT_ACCOUNT_PREFERENCES, ...preferences }), [preferences]);
+  const setPref = useCallback(<K extends keyof Prefs>(key: K, value: Prefs[K]) => void send({ type: "preferences.update", patch: { [key]: value } }), [send]);
+  const resetPrefs = useCallback(() => void send({ type: "preferences.update", patch: DEFAULT_ACCOUNT_PREFERENCES }), [send]);
+  return { prefs, setPref, resetPrefs };
+}
+
+/* ───────────── Ledger ───────────── */
+
+/** The transactions, and the commands that change them. */
+export function useLedger() {
+  const ws = useWorkspace();
+  const send = useSend();
+  const txns = ws.transactions;
+  const paidOccurrences = useMemo(() => ws.paidOccurrenceIds(txns), [ws, txns]);
+  return useMemo(
+    () => ({
+      txns,
+      paidOccurrences,
+      /** Records a transaction the user entered and returns it at once; the server stores it in the background. */
+      addTxn: (t: Omit<Transaction, "id" | "source" | "status">): Transaction => {
+        const txn = manualTransaction(newRecordId(), t);
+        void send({ type: "create", collection: "transactions", record: txn });
+        return txn;
+      },
+      /** `patch` is a JSON merge patch: `null` clears a field. */
+      updateTxn: (id: string, patch: Record<string, unknown>) => void send({ type: "update", collection: "transactions", id, patch }),
+      deleteTxn: (id: string) => void send({ type: "delete", collection: "transactions", id }),
+      restoreTxn: (t: Transaction) => void send({ type: "restore", collection: "transactions", id: t.id, record: t }),
+    }),
+    [txns, paidOccurrences, send],
+  );
+}
+
+/* ───────────── Employee equity ───────────── */
+
+export function useEmployeeEquity() {
+  const ws = useWorkspace();
+  const send = useSend();
+  return useMemo(
+    () => ({
+      plans: ws.equityPlans,
+      inputs: ws.equityMarketInputs,
+      savePlan: (plan: EquityPlan) => void send({ type: "equityPlans.save", plan }),
+      deletePlan: (id: string) => void send({ type: "equityPlans.delete", id }),
+      saveInput: (input: EquityMarketInput) => void send({ type: "equityMarketInputs.save", input }),
+    }),
+    [ws, send],
+  );
 }

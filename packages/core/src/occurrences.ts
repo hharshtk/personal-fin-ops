@@ -4,7 +4,8 @@
  * were recorded against the bill. The fixtures and the database both use these
  * rules, so a bill reads the same whichever one it came from.
  */
-import type { CommitmentKind, ISODate, OccurrenceStatus, Transaction } from "./types";
+import { addMonths, monthsBetween } from "./format";
+import type { Commitment, CommitmentKind, ISODate, OccurrenceStatus, Transaction } from "./types";
 
 /**
  * Whether a transaction recorded against a bill (`occurrenceId`) pays it. It
@@ -29,6 +30,12 @@ export function isSettled(kind: CommitmentKind, expected: number, payments: read
   return payments.length > 0 && payments.reduce((sum, amount) => sum + amount, 0) >= expected;
 }
 
+/** A card statement: paid once nothing remains on it, overdue after its due date, else due. */
+export function statementStatus(s: { remaining: number; due: ISODate }, today: ISODate): "paid" | "overdue" | "due" {
+  if (s.remaining === 0) return "paid";
+  return s.due < today ? "overdue" : "due";
+}
+
 /** Paid once settled; otherwise overdue after its date, else due or, on autopay, scheduled. */
 export function occurrenceStatus(
   { date, autopay, settled }: { date: ISODate; autopay: boolean; settled: boolean },
@@ -37,4 +44,26 @@ export function occurrenceStatus(
   if (settled) return "paid";
   if (date < today) return "overdue";
   return autopay ? "scheduled" : "due";
+}
+
+/** Months between one bill and the next. */
+export const CADENCE_MONTHS: Record<Commitment["cadence"], number> = { Monthly: 1, "Bi-monthly": 2, Quarterly: 3, Yearly: 12 };
+
+/**
+ * The dates a commitment's bills fall due between `from` and `to`, inclusive:
+ * `startsOn`, then every `cadence` on `day`, clamped to the end of shorter
+ * months. A commitment without `startsOn` schedules nothing, and neither does
+ * a card: its bills come from its statements.
+ */
+export function scheduledDueDates(c: Pick<Commitment, "kind" | "cadence" | "day" | "startsOn">, from: ISODate, to: ISODate): ISODate[] {
+  if (!c.startsOn || c.kind === "card" || c.startsOn > to) return [];
+  const step = CADENCE_MONTHS[c.cadence] ?? 1;
+  const span = Math.max(0, monthsBetween(c.startsOn, to)) + step;
+  const dates: ISODate[] = [];
+  for (let n = 0; n <= span; n += step) {
+    const date = n === 0 ? c.startsOn : addMonths(c.startsOn, n, c.day);
+    if (date > to) break;
+    if (date >= from) dates.push(date);
+  }
+  return dates;
 }

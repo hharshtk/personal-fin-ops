@@ -1,50 +1,82 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { isSpendingGroup } from "@myfinancespace/core/records";
 import { useState } from "react";
 import { ChevronLeft, ChevronRight, Pencil, Table2, BarChart3 } from "lucide-react";
 import type { MonthKey } from "@myfinancespace/core/types";
-import { AS_OF, AS_OF_MONTH, BUDGET_MONTHS, COMMITMENTS, DATA_START_DATE, budgetFor, flowForMonth, monthFlows, ledgerAccountShort } from "@myfinancespace/core/data";
 import { daysInMonth, formatMonth, monthOf, monthSpanLabel, parts } from "@myfinancespace/core/format";
-import { useLedger, usePrefs, useUI } from "@/components/workspace/state";
+import { useLedger, usePrefs, useRecords, useUI } from "@/components/workspace/state";
 import { Money, Pct } from "@/components/ui/money";
 import { BudgetMeter, Metric, MetricStrip, PageHeader, Progress, Section } from "@/components/ui/primitives";
 import { Columns } from "@/components/charts/Columns";
 import { TableWrap } from "@/components/ui/table";
 import { cx } from "@/components/ui/cx";
+import { useWorkspace } from "@/components/workspace/data";
+import { EmptyPage } from "@/components/ui/EmptyPage";
+import { PiggyBank } from "lucide-react";
+import { shareOf } from "@myfinancespace/core/workspace";
 
 const SAVINGS_TARGET = 0.25;
-const TAKE_HOME = 246800;
 
 export function BudgetView() {
+  const ws = useWorkspace();
+  if (!ws.transactions.length && !ws.categories.some((c) => isSpendingGroup(c.group))) {
+    return (
+      <EmptyPage
+        title="Budget & cash flow"
+        icon={PiggyBank}
+        heading="No budget or spending yet"
+        body="Monthly budgets by category, and how this month’s spending compares, appear here once you have spending categories or transactions."
+        action={
+          <Link href="/settings#categories" className="btn btn-primary min-h-11 sm:min-h-0">
+            Set up categories
+          </Link>
+        }
+      />
+    );
+  }
+  return <BudgetViewBody />;
+}
+
+function BudgetViewBody() {
+  const ws = useWorkspace();
   const router = useRouter();
   const { txns } = useLedger();
   const { prefs } = usePrefs();
   const { toast } = useUI();
-  const [month, setMonth] = useState<MonthKey>(AS_OF_MONTH);
+  const records = useRecords();
+  const [month, setMonth] = useState<MonthKey>(ws.month);
   const [editing, setEditing] = useState(false);
-  const [overrides, setOverrides] = useState<Record<string, number>>({});
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [chartAsTable, setChartAsTable] = useState(false);
 
-  const lines = budgetFor(month, txns).map((l) => {
-    const budget = overrides[l.category.id] ?? l.budget;
-    return { ...l, budget, ratio: l.actual / budget, remaining: budget - l.actual };
-  });
+  const budgeted = ws.budgetFor(month, txns);
+  // While editing, spending categories without a budget yet can get one.
+  const lines = editing
+    ? [
+        ...budgeted,
+        ...ws.categories
+          .filter((c) => isSpendingGroup(c.group) && !c.budget)
+          .map((category) => ({ category, budget: 0, actual: 0, ratio: 0, remaining: 0, count: 0 })),
+      ]
+    : budgeted;
+  const takeHome = ws.monthlyTakeHome(txns);
   const totalBudget = lines.reduce((s, l) => s + l.budget, 0);
   const spent = lines.reduce((s, l) => s + l.actual, 0);
-  const flow = flowForMonth(month, txns);
-  const isCurrent = month === AS_OF_MONTH;
+  const flow = ws.flowForMonth(month, txns);
+  const isCurrent = month === ws.month;
   const { y, m } = parts(`${month}-01`);
   const dim = daysInMonth(y, m);
-  const daysLeft = isCurrent ? dim - parts(AS_OF).d : 0;
+  const daysLeft = isCurrent ? dim - parts(ws.today).d : 0;
   const invested = flow.invested;
   const savingsRate = flow.income ? invested / flow.income : 0;
-  const mi = BUDGET_MONTHS.indexOf(month);
-  const [from, to] = [`${month}-01`, isCurrent ? AS_OF : `${month}-${String(dim).padStart(2, "0")}`];
+  const mi = ws.budgetMonths.indexOf(month);
+  const [from, to] = [`${month}-01`, isCurrent ? ws.today : `${month}-${String(dim).padStart(2, "0")}`];
   const alertAt = prefs.budgetAlertAt / 100;
 
-  const monthly = COMMITMENTS.filter((c) => c.cadence === "Monthly" && c.kind !== "card");
+  const monthly = ws.commitments.filter((c) => c.cadence === "Monthly" && c.kind !== "card");
   const groups = [
     { label: "Loan EMIs", items: monthly.filter((c) => c.kind === "emi") },
     { label: "Investments & savings", items: monthly.filter((c) => c.kind === "sip" || c.kind === "deposit" || c.kind === "transfer") },
@@ -52,25 +84,28 @@ export function BudgetView() {
   const bills = monthly.filter((c) => c.kind === "utility" || c.kind === "household" || c.kind === "subscription");
   const billTotal = bills.reduce((s, c) => s + c.amount, 0);
   const committed = groups.flatMap((g) => g.items).reduce((s, c) => s + c.amount, 0);
-  const planGap = TAKE_HOME - committed - totalBudget;
-  const recent = monthFlows(txns).filter((f) => f.month >= monthOf(DATA_START_DATE) && f.month < AS_OF_MONTH);
-  const avgSpend = recent.reduce((s, f) => s + f.spending, 0) / recent.length;
+  const planGap = takeHome - committed - totalBudget;
+  const recent = ws.monthFlows(txns).filter((f) => f.month >= monthOf(ws.ledgerStart) && f.month < ws.month);
+  const avgSpend = recent.length ? recent.reduce((s, f) => s + f.spending, 0) / recent.length : 0;
 
   const startEdit = () => {
-    setDraft(Object.fromEntries(lines.map((l) => [l.category.id, String(l.budget)])));
+    setDraft(Object.fromEntries(ws.categories.filter((c) => isSpendingGroup(c.group)).map((c) => [c.id, c.budget ? String(c.budget) : ""])));
     setEditing(true);
   };
   const saveEdit = () => {
-    const next: Record<string, number> = {};
-    for (const [k, v] of Object.entries(draft)) {
+    let changed = 0;
+    for (const [id, v] of Object.entries(draft)) {
       const n = Math.round(Number(v.replace(/,/g, "")));
-      if (Number.isFinite(n) && n >= 0) next[k] = n;
+      const current = ws.categories.find((c) => c.id === id)?.budget ?? 0;
+      if (!Number.isFinite(n) || n < 0 || n === current) continue;
+      // A budget of zero takes the category out of the budget.
+      void records.update("categories", id, { budget: n || null });
+      changed += 1;
     }
-    setOverrides(next);
     setEditing(false);
-    toast({ message: "Budgets updated for this session", tone: "success" });
+    toast({ message: changed ? `Saved ${changed === 1 ? "1 budget" : `${changed} budgets`}` : "No budgets changed", tone: changed ? "success" : "default" });
   };
-  const invalid = (v: string) => !/^\d[\d,]*$/.test(v.trim());
+  const invalid = (v: string) => v.trim() !== "" && !/^\d[\d,]*$/.test(v.trim());
 
   const groupsSpend = [
     { label: "Essentials", rows: lines.filter((l) => l.category.group === "essentials") },
@@ -84,17 +119,17 @@ export function BudgetView() {
         meta="Spending against plan, money committed before you spend, and what's left"
         actions={
           <div className="flex items-center gap-1">
-            <button type="button" className="btn btn-ghost btn-icon" disabled={mi <= 0} onClick={() => setMonth(BUDGET_MONTHS[mi - 1])} aria-label="Previous month">
+            <button type="button" className="btn btn-ghost btn-icon" disabled={mi <= 0} onClick={() => setMonth(ws.budgetMonths[mi - 1])} aria-label="Previous month">
               <ChevronLeft size={16} aria-hidden />
             </button>
             <select className="select w-[150px]" value={month} onChange={(e) => setMonth(e.target.value)} aria-label="Month">
-              {BUDGET_MONTHS.map((mo) => (
+              {ws.budgetMonths.map((mo) => (
                 <option key={mo} value={mo}>
                   {formatMonth(mo, "MMMM yyyy")}
                 </option>
               ))}
             </select>
-            <button type="button" className="btn btn-ghost btn-icon" disabled={mi >= BUDGET_MONTHS.length - 1} onClick={() => setMonth(BUDGET_MONTHS[mi + 1])} aria-label="Next month">
+            <button type="button" className="btn btn-ghost btn-icon" disabled={mi >= ws.budgetMonths.length - 1} onClick={() => setMonth(ws.budgetMonths[mi + 1])} aria-label="Next month">
               <ChevronRight size={16} aria-hidden />
             </button>
           </div>
@@ -102,7 +137,7 @@ export function BudgetView() {
       />
 
       <MetricStrip className="mt-4">
-        <Metric label="Spent" value={<Money value={spent} />} sub={<>of <Money value={totalBudget} /> budgeted · <Pct value={(spent / totalBudget) * 100} decimals={0} /></>} />
+        <Metric label="Spent" value={<Money value={spent} />} sub={<>of <Money value={totalBudget} /> budgeted · <Pct value={shareOf(spent, totalBudget)} decimals={0} /></>} />
         <Metric
           label={isCurrent ? "Left to spend" : "Under / over plan"}
           value={<Money value={totalBudget - spent} sign={isCurrent ? "auto" : "always"} tone={totalBudget - spent < 0 ? "gain" : "none"} />}
@@ -211,9 +246,11 @@ export function BudgetView() {
         <Section className="lg:col-span-4" title="Committed every month" meta="before you spend" bodyClassName="px-4 pb-4 md:px-5">
           <div className="flex items-baseline justify-between">
             <Money value={committed} className="figure text-2xl" />
-            <span className="text-xs text-ink-3">
-              <Pct value={(committed / TAKE_HOME) * 100} decimals={0} /> of take-home pay
-            </span>
+            {takeHome > 0 && (
+              <span className="text-xs text-ink-3">
+                <Pct value={shareOf(committed, takeHome)} decimals={0} /> of take-home pay
+              </span>
+            )}
           </div>
           {groups.map((g) => (
             <div key={g.label} className="mt-4">
@@ -226,7 +263,7 @@ export function BudgetView() {
                   <li key={c.id} className="flex items-baseline justify-between gap-3 border-b border-rule py-1 text-sm last:border-0">
                     <span className="min-w-0 truncate text-ink">
                       {c.name}
-                      <span className="ml-1.5 text-xs text-ink-3">{ledgerAccountShort(c.payFromId)}</span>
+                      <span className="ml-1.5 text-xs text-ink-3">{ws.ledgerAccountShort(c.payFromId)}</span>
                     </span>
                     <Money value={c.amount} className="num shrink-0 text-ink-2" />
                   </li>
@@ -234,13 +271,18 @@ export function BudgetView() {
               </ul>
             </div>
           ))}
-          <p className="mt-3 text-xs text-ink-3">
-            Regular bills ({bills.map((c) => c.name.replace(" salary", "").replace("Society ", "")).slice(0, 4).join(", ")} and {bills.length - 4} more, <Money value={billTotal} />) are already inside the spending budget, so they are not counted again here.
-          </p>
+          {!groups.some((g) => g.items.length) && <p className="mt-3 text-sm text-ink-3">No monthly EMIs, SIPs or savings transfers among your bills yet.</p>}
+          {bills.length > 0 && (
+            <p className="mt-3 text-xs text-ink-3">
+              Regular bills ({bills.slice(0, 4).map((c) => c.name).join(", ")}
+              {bills.length > 4 ? ` and ${bills.length - 4} more` : ""}, <Money value={billTotal} />) are already inside the spending budget, so they are not counted again here.
+            </p>
+          )}
+          {takeHome > 0 ? (
           <div className="mt-4 rounded-[3px] bg-paper-2 px-3 py-2.5 text-sm">
             <div className="flex justify-between">
               <span className="text-ink-2">Take-home pay</span>
-              <Money value={TAKE_HOME} className="num" />
+              <Money value={takeHome} className="num" />
             </div>
             <div className="flex justify-between">
               <span className="text-ink-2">Less EMIs and savings</span>
@@ -255,9 +297,12 @@ export function BudgetView() {
               <Money value={Math.abs(planGap)} className={cx("num", planGap < 0 && "text-amber")} />
             </div>
           </div>
-          {planGap < 0 && (
+          ) : (
+            <p className="mt-4 text-xs text-ink-3">Record your income to see what is left each month after EMIs, savings and the spending budget.</p>
+          )}
+          {takeHome > 0 && planGap < 0 && recent.length > 0 && (
             <p className="mt-2 text-xs text-ink-2">
-              The plan only works if spending runs under budget. It has: the last six months averaged <Money value={avgSpend} className="font-semibold" />, leaving about <Money value={TAKE_HOME - committed - avgSpend} /> a month.
+              The plan only works if spending runs under budget. Recent months averaged <Money value={avgSpend} className="font-semibold" /> of spending, leaving about <Money value={takeHome - committed - avgSpend} /> a month.
             </p>
           )}
         </Section>
@@ -274,7 +319,7 @@ export function BudgetView() {
         }
         bodyClassName="px-4 pb-5 md:px-6"
       >
-        <CashFlow asTable={chartAsTable} selected={month} onSelect={(mo) => BUDGET_MONTHS.includes(mo) && setMonth(mo)} />
+        <CashFlow asTable={chartAsTable} selected={month} onSelect={(mo) => ws.budgetMonths.includes(mo) && setMonth(mo)} />
       </Section>
 
       <Section title="Savings target" meta="share of take-home pay invested each month" className="border-t border-rule" bodyClassName="px-4 pb-6 md:px-6">
@@ -285,8 +330,9 @@ export function BudgetView() {
 }
 
 function CashFlow({ asTable, selected, onSelect }: { asTable: boolean; selected: MonthKey; onSelect: (m: MonthKey) => void }) {
+  const ws = useWorkspace();
   const { txns } = useLedger();
-  const flows = monthFlows(txns);
+  const flows = ws.monthFlows(txns);
   if (asTable)
     return (
       <TableWrap>
@@ -333,7 +379,7 @@ function CashFlow({ asTable, selected, onSelect }: { asTable: boolean; selected:
       onSelect={(i) => onSelect(flows[i].month)}
       data={flows.map((f) => ({
         label: formatMonth(f.month, "MMM"),
-        title: `${formatMonth(f.month, "MMMM yyyy")}${f.month === AS_OF_MONTH ? " (to date)" : ""} · net ${Math.round((f.income - f.spending - f.emis - f.invested) / 1000)}K`,
+        title: `${formatMonth(f.month, "MMMM yyyy")}${f.month === ws.month ? " (to date)" : ""} · net ${Math.round((f.income - f.spending - f.emis - f.invested) / 1000)}K`,
         values: { income: f.income, spending: f.spending, invested: f.invested, emis: f.emis },
         highlight: f.month === selected,
       }))}
@@ -348,8 +394,9 @@ function CashFlow({ asTable, selected, onSelect }: { asTable: boolean; selected:
 }
 
 function SavingsRates() {
+  const ws = useWorkspace();
   const { txns } = useLedger();
-  const flows = monthFlows(txns);
+  const flows = ws.monthFlows(txns);
   return (
     <ul className="grid grid-cols-3 gap-x-6 gap-y-3 sm:grid-cols-6 lg:grid-cols-12">
       {flows.map((f) => {

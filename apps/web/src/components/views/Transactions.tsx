@@ -4,7 +4,6 @@ import { useRouter, useSearchParams, usePathname } from "next/navigation";
 import { useState } from "react";
 import { Download, PenLine, Plus, SearchX, StickyNote, X } from "lucide-react";
 import type { Transaction } from "@myfinancespace/core/types";
-import { AS_OF, CATEGORIES, getCard, getCategory, ledgerAccountIds, ledgerAccountName, ledgerAccountShort, DATA_START_DATE } from "@myfinancespace/core/data";
 import { formatDate, formatMoney } from "@myfinancespace/core/format";
 import { filterTransactions, periodRange, resolvePeriod, transactionTotals, viewAmount } from "@myfinancespace/core/transactions";
 import { useLedger, usePrefs, useUI } from "@/components/workspace/state";
@@ -12,15 +11,17 @@ import { Money } from "@/components/ui/money";
 import { DateMark, EmptyState, PageHeader, Tag } from "@/components/ui/primitives";
 import { SortTh, TableWrap, useSort } from "@/components/ui/table";
 import { cx } from "@/components/ui/cx";
+import { useWorkspace } from "@/components/workspace/data";
 
-const PERIODS = [
-  { id: "month", label: "This month" },
-  { id: "last-month", label: "Last month" },
-  { id: "90d", label: "Last 90 days" },
-  { id: "fy", label: "FY to date" },
-  { id: "all", label: `All (since ${formatDate(DATA_START_DATE, "MMM")})` },
-  { id: "custom", label: "Custom range" },
-] as const;
+const periodsFrom = (ledgerStart: string) =>
+  [
+    { id: "month", label: "This month" },
+    { id: "last-month", label: "Last month" },
+    { id: "90d", label: "Last 90 days" },
+    { id: "fy", label: "FY to date" },
+    { id: "all", label: `All (since ${formatDate(ledgerStart, "MMM")})` },
+    { id: "custom", label: "Custom range" },
+  ] as const;
 
 const TYPES = [
   { id: "all", label: "All types" },
@@ -31,6 +32,7 @@ const TYPES = [
 ] as const;
 
 export function TransactionExplorer() {
+  const ws = useWorkspace();
   const params = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
@@ -45,7 +47,7 @@ export function TransactionExplorer() {
   const type = params.get("type") ?? "all";
   const filter = { period: params.get("period") ?? undefined, accountId: account, categoryId: category, type, query: q };
   const period = resolvePeriod(filter, prefs.defaultTxnPeriod);
-  const [from, to] = periodRange(period, { asOf: AS_OF, ledgerStart: DATA_START_DATE, fyStartMonth: prefs.fyStartMonth }, { from: params.get("from"), to: params.get("to") });
+  const [from, to] = periodRange(period, { asOf: ws.today, ledgerStart: ws.ledgerStart, fyStartMonth: prefs.fyStartMonth }, { from: params.get("from"), to: params.get("to") });
   const [draft, setDraft] = useState(q);
   const [syncedQ, setSyncedQ] = useState(q);
   if (q !== syncedQ) {
@@ -64,7 +66,7 @@ export function TransactionExplorer() {
     router.replace(`${pathname}?${next.toString()}`, { scroll: false });
   };
 
-  const rows = filterTransactions(txns, filter, [from, to]);
+  const rows = filterTransactions(txns, filter, [from, to], (id) => ws.getCategory(id).name);
   const view = (t: Transaction) => viewAmount(t, account);
   const { sorted, sort, toggle } = useSort(
     rows,
@@ -72,7 +74,7 @@ export function TransactionExplorer() {
       date: (t) => t.date + t.id,
       description: (t) => t.description.toLowerCase(),
       amount: (t) => view(t),
-      category: (t) => getCategory(t.categoryId).name,
+      category: (t) => ws.getCategory(t.categoryId).name,
     },
     { key: "date", dir: "desc" },
   );
@@ -80,8 +82,8 @@ export function TransactionExplorer() {
   const { moneyIn, moneyOut, net, leavesOutInternal } = transactionTotals(rows, account);
   const selectedId = inspector?.kind === "transaction" ? inspector.id : null;
   const activeFilters = [
-    category && { key: "category", label: getCategory(category).name },
-    account && { key: "account", label: ledgerAccountName(account) },
+    category && { key: "category", label: ws.getCategory(category).name },
+    account && { key: "account", label: ws.ledgerAccountName(account) },
     q && { key: "q", label: `“${q}”` },
     type !== "all" && { key: "type", label: TYPES.find((x) => x.id === type)?.label ?? type },
   ].filter(Boolean) as { key: string; label: string }[];
@@ -90,7 +92,7 @@ export function TransactionExplorer() {
     const header = ["Date", "Description", "Category", "Account", "Counterparty", "Method", "Type", "Amount (INR)", "Note", "Source"];
     const esc = (v: string) => `"${v.replace(/"/g, '""')}"`;
     const lines = sorted.map((t) =>
-      [t.date, t.description, getCategory(t.categoryId).name, ledgerAccountName(t.accountId), t.counterpartyId ? ledgerAccountName(t.counterpartyId) : "", t.method, t.type, view(t).toFixed(2), t.note ?? "", t.source].map((v) => esc(String(v))).join(","),
+      [t.date, t.description, ws.getCategory(t.categoryId).name, ws.ledgerAccountName(t.accountId), t.counterpartyId ? ws.ledgerAccountName(t.counterpartyId) : "", t.method, t.type, view(t).toFixed(2), t.note ?? "", t.source].map((v) => esc(String(v))).join(","),
     );
     const blob = new Blob([[header.join(","), ...lines].join("\n")], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -136,7 +138,7 @@ export function TransactionExplorer() {
           />
         </div>
         <select className="select w-auto" aria-label="Period" value={period} onChange={(e) => set({ period: e.target.value, from: null, to: null })}>
-          {PERIODS.map((p) => (
+          {periodsFrom(ws.ledgerStart).map((p) => (
             <option key={p.id} value={p.id}>
               {p.label}
             </option>
@@ -144,15 +146,15 @@ export function TransactionExplorer() {
         </select>
         {period === "custom" && (
           <>
-            <input type="date" className="input num w-[150px]" aria-label="From date" min={DATA_START_DATE} max={to} value={from} onChange={(e) => set({ from: e.target.value })} />
-            <input type="date" className="input num w-[150px]" aria-label="To date" min={from} max={AS_OF} value={to} onChange={(e) => set({ to: e.target.value })} />
+            <input type="date" className="input num w-[150px]" aria-label="From date" min={ws.ledgerStart} max={to} value={from} onChange={(e) => set({ from: e.target.value })} />
+            <input type="date" className="input num w-[150px]" aria-label="To date" min={from} max={ws.today} value={to} onChange={(e) => set({ to: e.target.value })} />
           </>
         )}
         <select className="select w-auto max-w-[220px]" aria-label="Account" value={account} onChange={(e) => set({ account: e.target.value || null })}>
           <option value="">All accounts & cards</option>
-          {ledgerAccountIds.map((id) => (
+          {ws.ledgerAccountIds.map((id) => (
             <option key={id} value={id}>
-              {ledgerAccountName(id)}
+              {ws.ledgerAccountName(id)}
             </option>
           ))}
         </select>
@@ -160,7 +162,7 @@ export function TransactionExplorer() {
           <option value="">All categories</option>
           {(["income", "essentials", "lifestyle", "commitments", "transfers"] as const).map((g) => (
             <optgroup key={g} label={g[0].toUpperCase() + g.slice(1)}>
-              {CATEGORIES.filter((c) => c.group === g).map((c) => (
+              {ws.categories.filter((c) => c.group === g).map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
                 </option>
@@ -227,7 +229,20 @@ export function TransactionExplorer() {
       </div>
       {leavesOutInternal && <p className="-mt-1 px-4 pb-2 text-xs text-ink-3 md:px-6">Transfers between your own accounts and card bill payments are listed but not counted as money in or out.</p>}
 
-      {rows.length === 0 ? (
+      {!txns.length ? (
+        <div className="border-t border-rule">
+          <EmptyState
+            icon={SearchX}
+            title="No transactions yet"
+            body="Add the cash spends, payments and income your bank statement doesn’t show, or any you want to track. Balances, budgets and reports follow them."
+            action={
+              <button type="button" className="btn btn-primary" onClick={() => inspect({ kind: "new-transaction", id: "new" })}>
+                <Plus size={14} strokeWidth={2.4} aria-hidden /> Add transaction
+              </button>
+            }
+          />
+        </div>
+      ) : rows.length === 0 ? (
         <div className="border-t border-rule">
           <EmptyState
             icon={SearchX}
@@ -250,7 +265,7 @@ export function TransactionExplorer() {
                 <span className="min-w-0 flex-1">
                   <span className={cx("block truncate text-sm", t.source === "manual" ? "text-pen" : "text-ink")}>{t.description}</span>
                   <span className="block truncate text-xs text-ink-3">
-                    {getCategory(t.categoryId).name} · {ledgerAccountShort(t.accountId)}
+                    {ws.getCategory(t.categoryId).name} · {ws.ledgerAccountShort(t.accountId)}
                   </span>
                 </span>
                 <Money value={view(t)} tone="flow" className="num text-sm font-medium" />
@@ -303,12 +318,12 @@ export function TransactionExplorer() {
                         )}
                         {t.note && <StickyNote size={12} className="shrink-0 text-ink-3" aria-label="Has a note" />}
                       </button>
-                      {t.counterpartyId && <span className="block truncate text-xs text-ink-3">to {ledgerAccountShort(t.counterpartyId)}</span>}
+                      {t.counterpartyId && <span className="block truncate text-xs text-ink-3">to {ws.ledgerAccountShort(t.counterpartyId)}</span>}
                     </td>
-                    <td className="truncate text-ink-2">{getCategory(t.categoryId).name}</td>
+                    <td className="truncate text-ink-2">{ws.getCategory(t.categoryId).name}</td>
                     <td className="truncate text-ink-2">
-                      {ledgerAccountShort(t.accountId)}
-                      {getCard(t.accountId) && <span className="text-ink-3"> ••{getCard(t.accountId)!.mask}</span>}
+                      {ws.ledgerAccountShort(t.accountId)}
+                      {ws.getCard(t.accountId) && <span className="text-ink-3"> ••{ws.getCard(t.accountId)!.mask}</span>}
                     </td>
                     <td className="hidden text-ink-3 @4xl:table-cell">{t.method}</td>
                     <td className="r">

@@ -8,7 +8,7 @@ import { useRail } from "./theme";
 import { useUI } from "@/components/workspace/state";
 import { cx } from "@/components/ui/cx";
 import { formatDate } from "@myfinancespace/core/format";
-import { AS_OF } from "@myfinancespace/core/data";
+import { useAccount, useWorkspace } from "@/components/workspace/data";
 
 function Wordmark({ collapsed }: { collapsed: boolean }) {
   return (
@@ -42,6 +42,8 @@ function NavLink({ item, active, collapsed, onNavigate }: { item: NavItem; activ
 }
 
 export function Sidebar() {
+  const ws = useWorkspace();
+  const { profile } = useAccount();
   const pathname = usePathname();
   const active = activeNav(pathname);
   const { collapsed, toggle } = useRail();
@@ -83,9 +85,9 @@ export function Sidebar() {
           <NavLink item={SETTINGS_ITEM} active={active?.href === SETTINGS_ITEM.href} collapsed={c} onNavigate={isDrawer ? close : undefined} />
           {!c && (
             <p className="mt-2 px-2 text-xs leading-snug text-rail-ink-2">
-              Demonstration data
+              {profile.isDemo ? "Demonstration data" : profile.displayName}
               <br />
-              as of {formatDate(AS_OF, "d MMM yyyy")}
+              as of {formatDate(ws.today, "d MMM yyyy")}
             </p>
           )}
           {!isDrawer && (

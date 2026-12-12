@@ -1,12 +1,15 @@
 "use client";
 
-import { AS_OF, POLICIES, getAsset } from "@myfinancespace/core/data";
 import { diffDays, formatDate, relativeDays } from "@myfinancespace/core/format";
 import { useUI } from "@/components/workspace/state";
+import { AddButton } from "@/components/records/AddButton";
 import { Money } from "@/components/ui/money";
 import { DateMark, Metric, MetricStrip, PageHeader, Section, Tag } from "@/components/ui/primitives";
 import { TableWrap } from "@/components/ui/table";
 import { cx } from "@/components/ui/cx";
+import { useWorkspace } from "@/components/workspace/data";
+import { EmptyPage } from "@/components/ui/EmptyPage";
+import { ShieldCheck } from "lucide-react";
 
 const TYPE: Record<string, string> = {
   health: "Health",
@@ -18,30 +21,63 @@ const TYPE: Record<string, string> = {
 };
 
 export function InsuranceView() {
+  const ws = useWorkspace();
+  if (!ws.policies.length) {
+    return (
+      <EmptyPage
+        title="Insurance"
+        icon={ShieldCheck}
+        heading="No insurance policies yet"
+        body="Health, life, vehicle and home policies appear here with their cover, premiums and renewal dates."
+        action={<AddButton collection="policies" label="Add a policy" primary />}
+      />
+    );
+  }
+  return <InsuranceViewBody />;
+}
+
+function InsuranceViewBody() {
+  const ws = useWorkspace();
   const { inspect, inspector } = useUI();
-  const policies = [...POLICIES].sort((a, b) => (a.renewsOn < b.renewsOn ? -1 : 1));
-  const life = POLICIES.filter((p) => p.kind === "term").reduce((s, p) => s + p.cover, 0);
-  const healthSelf = POLICIES.filter((p) => p.kind === "health" || p.kind === "group_health").reduce((s, p) => s + p.cover, 0);
-  const premiums = POLICIES.reduce((s, p) => s + p.premium, 0);
-  const next = policies.find((p) => p.renewsOn >= AS_OF)!;
+  const policies = [...ws.policies].sort((a, b) => (a.renewsOn < b.renewsOn ? -1 : 1));
+  const life = ws.policies.filter((p) => p.kind === "term").reduce((s, p) => s + p.cover, 0);
+  const termCount = ws.policies.filter((p) => p.kind === "term").length;
+  const healthSelf = ws.policies.filter((p) => p.kind === "health" || p.kind === "group_health").reduce((s, p) => s + p.cover, 0);
+  const premiums = ws.policies.reduce((s, p) => s + p.premium, 0);
+  const next = policies.find((p) => p.renewsOn >= ws.today) ?? policies[policies.length - 1];
   const selected = inspector?.kind === "policy" ? inspector.id : null;
 
+  // Cover by what it protects, from the policies as recorded.
   const coverage = [
-    { label: "Life", have: life, note: "About 4.8× your annual CTC. It would clear the home loan and leave roughly ₹1.4 Cr." },
-    { label: "Your health", have: healthSelf, note: "₹15 L personal plus ₹5 L through work. The work cover ends if you change jobs." },
-    { label: "Parents' health", have: 1000000, note: "₹10 L with 30% co-pay. A large claim would still cost you ₹3 L." },
-    { label: "Home & contents", have: 6000000, note: "Structure ₹50 L, contents ₹10 L. Rebuild cost in Whitefield is about ₹48 L." },
-    { label: "Car", have: 1140000, note: "Zero-depreciation add-on. Renews in 20 days; the no-claim bonus is 20%." },
-  ];
+    { label: "Life", kinds: ["term"] },
+    { label: "Your health", kinds: ["health", "group_health"] },
+    { label: "Parents' health", kinds: ["parents_health"] },
+    { label: "Home & contents", kinds: ["home"] },
+    { label: "Vehicles", kinds: ["vehicle"] },
+  ]
+    .map(({ label, kinds }) => {
+      const list = policies.filter((p) => kinds.includes(p.kind));
+      const work = list.filter((p) => p.frequency === "Employer-paid");
+      const renewal = list.find((p) => p.renewsOn >= ws.today);
+      const note = [
+        `${list.map((p) => `${p.insurer} ${p.name}`).join(", ")}.`,
+        work.length ? "Cover through work ends if you change jobs." : "",
+        renewal ? `Next renewal ${formatDate(renewal.renewsOn, "d MMM yyyy")}.` : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      return { label, have: list.reduce((s, p) => s + p.cover, 0), count: list.length, note };
+    })
+    .filter((c) => c.count > 0);
 
   return (
     <div>
-      <PageHeader title="Insurance" meta="Policies, cover and renewal dates" />
+      <PageHeader title="Insurance" meta="Policies, cover and renewal dates" actions={<AddButton collection="policies" label="Add policy" primary />} />
       <MetricStrip className="mt-4">
-        <Metric label="Life cover" value={<Money value={life} compact="pref" />} sub="1 term policy" size="lg" />
+        <Metric label="Life cover" value={<Money value={life} compact="pref" />} sub={termCount === 1 ? "1 term policy" : `${termCount} term policies`} size="lg" />
         <Metric label="Your health cover" value={<Money value={healthSelf} compact="pref" />} sub="Personal plus employer" />
         <Metric label="Premiums a year" value={<Money value={premiums} />} sub={<>about <Money value={premiums / 12} /> a month</>} />
-        <Metric label="Next renewal" value={formatDate(next.renewsOn, "d MMM")} sub={`${next.insurer} · ${relativeDays(next.renewsOn, AS_OF)}`} onClick={() => inspect({ kind: "policy", id: next.id })} />
+        <Metric label="Next renewal" value={formatDate(next.renewsOn, "d MMM")} sub={`${next.insurer} · ${relativeDays(next.renewsOn, ws.today)}`} onClick={() => inspect({ kind: "policy", id: next.id })} />
       </MetricStrip>
 
       <Section title="Policies" meta="by renewal date">
@@ -59,24 +95,24 @@ export function InsuranceView() {
             </thead>
             <tbody>
               {policies.map((p) => {
-                const days = diffDays(p.renewsOn, AS_OF);
+                const days = diffDays(p.renewsOn, ws.today);
                 return (
                   <tr key={p.id} data-clickable="true" aria-selected={selected === p.id} onClick={() => inspect({ kind: "policy", id: p.id })}>
                     <td>
                       <div className="font-medium text-ink">{p.name}</div>
                       <div className="text-xs text-ink-3">
-                        {p.insurer} · {p.policyNo}
+                        {p.policyNo ? `${p.insurer} · ${p.policyNo}` : p.insurer}
                       </div>
                     </td>
                     <td className="text-ink-2">{TYPE[p.kind]}</td>
-                    <td className="max-w-0 truncate text-ink-2">{p.assetId ? getAsset(p.assetId)?.name : p.insured}</td>
+                    <td className="max-w-0 truncate text-ink-2">{p.assetId ? ws.getAsset(p.assetId)?.name : p.insured}</td>
                     <td className="r num font-semibold">
                       <Money value={p.cover} compact />
                     </td>
                     <td className="r num text-ink-2">{p.premium ? <Money value={p.premium} /> : <Tag>Employer</Tag>}</td>
                     <td>
                       <DateMark date={p.renewsOn} tone={days <= 30 ? "due" : "default"} /> <span className="text-xs text-ink-3">{p.renewsOn.slice(0, 4)}</span>
-                      <div className={cx("text-xs", days <= 30 ? "font-semibold text-red" : "text-ink-3")}>{relativeDays(p.renewsOn, AS_OF)}</div>
+                      <div className={cx("text-xs", days <= 30 ? "font-semibold text-red" : "text-ink-3")}>{relativeDays(p.renewsOn, ws.today)}</div>
                     </td>
                   </tr>
                 );
@@ -98,7 +134,7 @@ export function InsuranceView() {
             </div>
           ))}
         </dl>
-        <p className="mt-5 text-xs text-ink-3">These notes describe the demonstration policies; they are not insurance advice.</p>
+        <p className="mt-5 text-xs text-ink-3">These notes describe your policies as recorded; they are not insurance advice.</p>
       </Section>
     </div>
   );

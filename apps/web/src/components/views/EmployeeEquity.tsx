@@ -2,7 +2,6 @@
 
 import { useRef, useState, type KeyboardEvent } from "react";
 import { BriefcaseBusiness, ChevronRight, Plus, SlidersHorizontal } from "lucide-react";
-import { AS_OF } from "@myfinancespace/core/data";
 import { equityEventLabels, equityPosition, equitySymbol, equityTotal, equityUnits, nativeMoney, type EquityEvent } from "@myfinancespace/core/employee-equity";
 import { formatDate } from "@myfinancespace/core/format";
 import type { EquityMarket } from "@myfinancespace/core/types";
@@ -10,6 +9,7 @@ import { useEmployeeEquity, useUI } from "@/components/workspace/state";
 import { Money } from "@/components/ui/money";
 import { DateMark, EmptyState, Metric, MetricStrip, PageHeader, Section, Tag } from "@/components/ui/primitives";
 import { SortTh, TableWrap, useSort } from "@/components/ui/table";
+import { useAccount, useWorkspace } from "@/components/workspace/data";
 
 const views = [
   { id: "all", label: "All plans" },
@@ -27,6 +27,8 @@ function totalNote(total: ReturnType<typeof equityTotal>, label: string) {
 }
 
 export function EmployeeEquityView() {
+  const ws = useWorkspace();
+  const { profile } = useAccount();
   const { plans, inputs } = useEmployeeEquity();
   const { inspect, inspector } = useUI();
   const [view, setView] = useState<PlanView>("all");
@@ -34,7 +36,7 @@ export function EmployeeEquityView() {
   const [market, setMarket] = useState<EquityMarket | "">("");
   const [showAllEvents, setShowAllEvents] = useState(false);
   const tabs = useRef<HTMLDivElement>(null);
-  const positions = plans.map((plan) => equityPosition(plan, inputs, AS_OF));
+  const positions = plans.map((plan) => equityPosition(plan, inputs, ws.today));
   const events = positions.flatMap((row) => row.events).sort((a, b) => a.date.localeCompare(b.date));
   const holdings = equityTotal(positions.map((row) => row.holdingsInr));
   const pending = equityTotal(positions.map((row) => row.pendingInr));
@@ -71,7 +73,7 @@ export function EmployeeEquityView() {
     <div className="@container">
       <PageHeader
         title="Employee equity"
-        meta={`ESOP grants and ESPP offerings · Demo data as of ${formatDate(AS_OF)} · Edits last until reload`}
+        meta={`ESOP grants and ESPP offerings${profile.isDemo ? " · Demo data" : ""} as of ${formatDate(ws.today)}`}
         actions={
           <>
             <button type="button" className="btn" onClick={() => inspect({ kind: "equity-inputs", id: "market" })}>

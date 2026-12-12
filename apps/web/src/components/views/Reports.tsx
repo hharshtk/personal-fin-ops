@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { AS_OF, AS_OF_MONTH, CATEGORIES, LOANS, loanSchedule, monthRange, loanStatus, monthFlows, netWorthHistory, netWorthNow, portfolioSummary } from "@myfinancespace/core/data";
 import { addDays, addMonths, formatMonth, monthOf, monthSpanLabel } from "@myfinancespace/core/format";
 import { useLedger, useUI } from "@/components/workspace/state";
 import { Delta, Money, Pct } from "@/components/ui/money";
@@ -12,6 +11,10 @@ import { SegmentBar } from "@/components/charts/SegmentBar";
 import { TableWrap } from "@/components/ui/table";
 import { cx } from "@/components/ui/cx";
 import { useRouter } from "next/navigation";
+import { monthRange, shareOf, percentChange } from "@myfinancespace/core/workspace";
+import { useWorkspace } from "@/components/workspace/data";
+import { EmptyPage } from "@/components/ui/EmptyPage";
+import { ChartLine } from "lucide-react";
 
 const REPORTS = [
   { id: "flow", label: "Income & expenses" },
@@ -23,6 +26,14 @@ const REPORTS = [
 type ReportId = (typeof REPORTS)[number]["id"];
 
 export function ReportsView() {
+  const ws = useWorkspace();
+  if (!ws.transactions.length && !ws.holdings.length && !ws.netWorthHistory.length) {
+    return <EmptyPage title="Reports" icon={ChartLine} heading="Nothing to report yet" body="Cash flow, spending by category, net worth over time and asset allocation appear here once your workspace has transactions and accounts." />;
+  }
+  return <ReportsViewBody />;
+}
+
+function ReportsViewBody() {
   const [tab, setTab] = useState<ReportId>("flow");
   return (
     <div>
@@ -51,19 +62,20 @@ function Explain({ children }: { children: React.ReactNode }) {
 }
 
 function FlowReport() {
+  const ws = useWorkspace();
   const { txns } = useLedger();
   const [span, setSpan] = useState<6 | 12>(12);
-  const all = monthFlows(txns);
+  const all = ws.monthFlows(txns);
   const flows = all.slice(-span);
-  const complete = flows.filter((f) => f.month !== AS_OF_MONTH);
-  const avg = (k: "income" | "spending" | "emis" | "invested") => complete.reduce((s, f) => s + f[k], 0) / complete.length;
+  const complete = flows.filter((f) => f.month !== ws.month);
+  const avg = (k: "income" | "spending" | "emis" | "invested") => (complete.length ? complete.reduce((s, f) => s + f[k], 0) / complete.length : 0);
   return (
     <>
       <MetricStrip className="mt-4">
         <Metric label="Average money in" value={<Money value={avg("income")} />} sub={`${complete.length} complete months`} />
-        <Metric label="Average spending" value={<Money value={avg("spending")} />} sub={<><Pct value={(avg("spending") / avg("income")) * 100} decimals={0} /> of income</>} />
-        <Metric label="Average EMIs" value={<Money value={avg("emis")} />} sub={<><Pct value={(avg("emis") / avg("income")) * 100} decimals={0} /> of income</>} />
-        <Metric label="Average invested" value={<Money value={avg("invested")} />} sub={<><Pct value={(avg("invested") / avg("income")) * 100} decimals={0} /> of income</>} />
+        <Metric label="Average spending" value={<Money value={avg("spending")} />} sub={<><Pct value={shareOf(avg("spending"), avg("income"))} decimals={0} /> of income</>} />
+        <Metric label="Average EMIs" value={<Money value={avg("emis")} />} sub={<><Pct value={shareOf(avg("emis"), avg("income"))} decimals={0} /> of income</>} />
+        <Metric label="Average invested" value={<Money value={avg("invested")} />} sub={<><Pct value={shareOf(avg("invested"), avg("income"))} decimals={0} /> of income</>} />
       </MetricStrip>
       <Section
         title="Money in against where it went"
@@ -81,7 +93,7 @@ function FlowReport() {
         <Columns
           label={`Income versus spending, EMIs and investments over ${span} months`}
           height={200}
-          data={flows.map((f) => ({ label: formatMonth(f.month, "MMM"), title: formatMonth(f.month, "MMMM yyyy") + (f.month === AS_OF_MONTH ? " (to date)" : ""), values: { income: f.income, spending: f.spending, invested: f.invested, emis: f.emis }, highlight: f.month === AS_OF_MONTH }))}
+          data={flows.map((f) => ({ label: formatMonth(f.month, "MMM"), title: formatMonth(f.month, "MMMM yyyy") + (f.month === ws.month ? " (to date)" : ""), values: { income: f.income, spending: f.spending, invested: f.invested, emis: f.emis }, highlight: f.month === ws.month }))}
           series={[
             { key: "income", label: "Money in", color: "var(--c1)" },
             { key: "spending", label: "Spending", color: "var(--c2)", stack: "out" },
@@ -111,13 +123,13 @@ function FlowReport() {
               const left = f.income - f.spending - f.emis - f.invested;
               return (
                 <tr key={f.month}>
-                  <td className="font-sans">{formatMonth(f.month, "MMM yyyy")}{f.month === AS_OF_MONTH && <span className="ml-1 text-xs text-ink-3">to date</span>}</td>
+                  <td className="font-sans">{formatMonth(f.month, "MMM yyyy")}{f.month === ws.month && <span className="ml-1 text-xs text-ink-3">to date</span>}</td>
                   <td className="r"><Money value={f.income} /></td>
                   <td className="r"><Money value={f.spending} /></td>
                   <td className="r"><Money value={f.emis} /></td>
                   <td className="r"><Money value={f.invested} /></td>
                   <td className="r font-semibold"><Money value={left} sign="always" tone="gain" /></td>
-                  <td className="r text-ink-2"><Pct value={(f.invested / f.income) * 100} decimals={0} /></td>
+                  <td className="r text-ink-2"><Pct value={shareOf(f.invested, f.income)} decimals={0} /></td>
                 </tr>
               );
             })}
@@ -128,16 +140,17 @@ function FlowReport() {
   );
 }
 
-const MONTH_START = `${AS_OF_MONTH}-01`;
-/** The six complete months before AS_OF_MONTH. */
-const COMPLETE_MONTHS = monthRange(monthOf(addMonths(MONTH_START, -6)), monthOf(addMonths(MONTH_START, -1)));
 
 function SpendingReport() {
+  const ws = useWorkspace();
   const { txns } = useLedger();
   const router = useRouter();
   const [range, setRange] = useState<"6m" | "month">("6m");
-  const months = range === "6m" ? COMPLETE_MONTHS : [AS_OF_MONTH];
-  const cats = CATEGORIES.filter((c) => c.budget).map((c) => {
+  const MONTH_START = `${ws.month}-01`;
+  /** The six complete months before this one. */
+  const COMPLETE_MONTHS = monthRange(monthOf(addMonths(MONTH_START, -6)), monthOf(addMonths(MONTH_START, -1)));
+  const months = range === "6m" ? COMPLETE_MONTHS : [ws.month];
+  const cats = ws.categories.filter((c) => c.budget).map((c) => {
     const actual = -txns.filter((t) => t.categoryId === c.id && months.includes(monthOf(t.date)) && (t.type === "expense" || t.type === "refund")).reduce((s, t) => s + t.amount, 0);
     return { c, actual, perMonth: actual / months.length, budget: c.budget! };
   });
@@ -148,7 +161,7 @@ function SpendingReport() {
     <>
       <Section
         className="mt-2"
-        title={range === "6m" ? monthSpanLabel(COMPLETE_MONTHS[0], COMPLETE_MONTHS[COMPLETE_MONTHS.length - 1]) : `${formatMonth(AS_OF_MONTH, "MMMM yyyy")} to date`}
+        title={range === "6m" ? monthSpanLabel(COMPLETE_MONTHS[0], COMPLETE_MONTHS[COMPLETE_MONTHS.length - 1]) : `${formatMonth(ws.month, "MMMM yyyy")} to date`}
         meta={<>total <Money value={total} /></>}
         actions={
           <div className="seg" role="group" aria-label="Period">
@@ -168,7 +181,7 @@ function SpendingReport() {
               <button
                 type="button"
                 className="grid w-full grid-cols-[minmax(120px,200px)_1fr_auto] items-center gap-4 border-t border-rule px-4 py-2 text-left first:border-t-0 hover:bg-paper-2 md:px-6"
-                onClick={() => router.push(`/transactions?category=${x.c.id}&period=custom&from=${months[0]}-01&to=${range === "month" ? AS_OF : addDays(MONTH_START, -1)}`)}
+                onClick={() => router.push(`/transactions?category=${x.c.id}&period=custom&from=${months[0]}-01&to=${range === "month" ? ws.today : addDays(MONTH_START, -1)}`)}
               >
                 <span className="truncate text-sm text-ink">{x.c.name}</span>
                 <span className="relative h-5">
@@ -177,7 +190,7 @@ function SpendingReport() {
                 <span className="num w-[220px] text-right text-sm">
                   <Money value={x.actual} className="font-semibold" />
                   <span className="ml-2 text-xs text-ink-3">
-                    <Pct value={(x.actual / total) * 100} decimals={0} /> · <Money value={x.perMonth} compact />/mo
+                    <Pct value={shareOf(x.actual, total)} decimals={0} /> · <Money value={x.perMonth} compact />/mo
                   </span>
                 </span>
               </button>
@@ -193,8 +206,9 @@ function SpendingReport() {
 }
 
 function NetWorthReport() {
+  const ws = useWorkspace();
   const { txns } = useLedger();
-  const hist = netWorthHistory(txns);
+  const hist = ws.netWorthHistory(txns);
   const now = hist[hist.length - 1];
   const first = hist[0];
   return (
@@ -202,7 +216,7 @@ function NetWorthReport() {
       <MetricStrip className="mt-4">
         <Metric label="Net worth now" value={<Money value={now.netWorth} compact="pref" />} />
         <Metric label="24 months ago" value={<Money value={first.netWorth} compact="pref" />} sub={formatMonth(first.month, "MMMM yyyy")} />
-        <Metric label="Change" value={<Money value={now.netWorth - first.netWorth} compact="pref" sign="always" tone="gain" />} sub={<Pct value={((now.netWorth - first.netWorth) / first.netWorth) * 100} sign />} />
+        <Metric label="Change" value={<Money value={now.netWorth - first.netWorth} compact="pref" sign="always" tone="gain" />} sub={<Pct value={percentChange(now.netWorth, first.netWorth)} sign />} />
         <Metric label="Of which, home revaluation" value={<Money value={now.realEstate - first.realEstate} compact="pref" sign="always" />} sub="Estimates, not sales" />
       </MetricStrip>
       <Section title="Net worth by month-end" bodyClassName="px-4 pb-4 md:px-6">
@@ -238,17 +252,18 @@ function NetWorthReport() {
 }
 
 function AllocationReport() {
+  const ws = useWorkspace();
   const { inspect } = useUI();
-  const p = portfolioSummary();
-  const nw = netWorthNow();
+  const p = ws.portfolioSummary();
+  const nw = ws.netWorthNow();
   const equity = p.byClass.filter((c) => c.id === "mf" || c.id === "equity" || c.id === "international").reduce((s, c) => s + c.current, 0);
   return (
     <>
       <MetricStrip className="mt-4">
         <Metric label="Portfolio" value={<Money value={p.current} compact="pref" />} sub={<>of <Money value={nw.netWorth} compact /> net worth</>} />
-        <Metric label="Equity exposure" value={<Pct value={(equity / p.current) * 100} decimals={0} />} sub="Funds, shares and international" />
-        <Metric label="Retirement accounts" value={<Pct value={(p.byClass.find((c) => c.id === "retirement")!.current / p.current) * 100} decimals={0} />} sub="EPF, PPF and NPS" />
-        <Metric label="Outside India" value={<Pct value={(p.byClass.find((c) => c.id === "international")!.current / p.current) * 100} decimals={0} />} sub="Nasdaq FoF and US stocks" />
+        <Metric label="Equity exposure" value={<Pct value={shareOf(equity, p.current)} decimals={0} />} sub="Funds, shares and international" />
+        <Metric label="Retirement accounts" value={<Pct value={shareOf(p.byClass.find((c) => c.id === "retirement")!.current, p.current)} decimals={0} />} sub="EPF, PPF and NPS" />
+        <Metric label="Outside India" value={<Pct value={shareOf(p.byClass.find((c) => c.id === "international")!.current, p.current)} decimals={0} />} sub="Nasdaq FoF and US stocks" />
       </MetricStrip>
       <Section title="By asset class" bodyClassName="px-4 pb-5 md:px-6">
         <SegmentBar variant="tall" label="Portfolio by asset class" segments={p.byClass.map((c) => ({ key: c.id, label: c.name, value: c.current, color: `var(--c${c.slot})` }))} />
@@ -276,7 +291,7 @@ function AllocationReport() {
                 <td className="r"><Money value={c.invested} compact /></td>
                 <td className="r font-semibold"><Money value={c.current} compact /></td>
                 <td className="r"><Money value={c.gain} compact sign="always" tone="gain" /></td>
-                <td className="r text-ink-2"><Pct value={(c.current / p.current) * 100} /></td>
+                <td className="r text-ink-2"><Pct value={shareOf(c.current, p.current)} /></td>
               </tr>
             ))}
           </tbody>
@@ -288,22 +303,23 @@ function AllocationReport() {
 }
 
 function DebtReport() {
+  const ws = useWorkspace();
   const { txns } = useLedger();
-  const hist = netWorthHistory(txns);
-  const nw = netWorthNow(txns);
-  const rows = LOANS.map((l) => {
-    const s = loanStatus(l.id);
-    const sched = loanSchedule(l.id);
-    const thisYear = sched.filter((r) => r.date.startsWith(AS_OF.slice(0, 4)) && r.date <= AS_OF).reduce((a, r) => a + r.interest, 0);
+  const hist = ws.netWorthHistory(txns);
+  const nw = ws.netWorthNow(txns);
+  const rows = ws.loans.map((l) => {
+    const s = ws.loanStatus(l.id);
+    const sched = ws.loanSchedule(l.id);
+    const thisYear = sched.filter((r) => r.date.startsWith(ws.today.slice(0, 4)) && r.date <= ws.today).reduce((a, r) => a + r.interest, 0);
     return { l, s, thisYear };
   });
-  const emis = LOANS.reduce((s, l) => s + l.emi, 0);
+  const emis = ws.loans.reduce((s, l) => s + l.emi, 0);
   return (
     <>
       <MetricStrip className="mt-4">
         <Metric label="Owed today" value={<Money value={nw.liabilities} compact="pref" />} sub={<Delta value={nw.liabilities - hist[0].liabilities} compact invert />} />
-        <Metric label="EMIs to take-home" value={<Pct value={(emis / 246800) * 100} decimals={0} />} sub={<Money value={emis} />} />
-        <Metric label={`Interest paid in ${AS_OF.slice(0, 4)}`} value={<Money value={rows.reduce((s, r) => s + r.thisYear, 0)} compact="pref" />} sub={`January to ${formatMonth(AS_OF_MONTH, "MMMM")}`} />
+        <Metric label="EMIs to take-home" value={<Pct value={shareOf(emis, 246800)} decimals={0} />} sub={<Money value={emis} />} />
+        <Metric label={`Interest paid in ${ws.today.slice(0, 4)}`} value={<Money value={rows.reduce((s, r) => s + r.thisYear, 0)} compact="pref" />} sub={`January to ${formatMonth(ws.month, "MMMM")}`} />
         <Metric label="Interest still to pay" value={<Money value={rows.reduce((s, r) => s + r.s.interestRemaining, 0)} compact="pref" />} sub="If every loan runs to term" />
       </MetricStrip>
       <Section title="Total owed by month-end" bodyClassName="px-4 pb-4 md:px-6">

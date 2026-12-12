@@ -2,7 +2,9 @@ import type { Metadata, Viewport } from "next";
 import { Anek_Latin } from "next/font/google";
 import { color } from "@myfinancespace/tokens";
 import "./myfinancespace.css";
+import { Suspense } from "react";
 import { AppShell } from "@/components/shell/AppShell";
+import { AppLoading } from "@/components/shell/AppLoading";
 import { APPEARANCE_SCRIPT } from "@/components/shell/appearance-script";
 
 const anek = Anek_Latin({
@@ -35,7 +37,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <script dangerouslySetInnerHTML={{ __html: APPEARANCE_SCRIPT }} />
       </head>
       <body>
-        <AppShell>{children}</AppShell>
+        {/* The shell reads the URL, which a dynamic route like /accounts/[id] only knows per request. */}
+        <Suspense fallback={<AppLoading />}>
+          <AppShell>{children}</AppShell>
+        </Suspense>
       </body>
     </html>
   );

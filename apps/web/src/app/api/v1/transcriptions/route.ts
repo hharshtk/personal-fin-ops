@@ -1,6 +1,7 @@
 import { groq } from "@ai-sdk/groq";
 import { experimental_transcribe as transcribe, NoTranscriptGeneratedError } from "ai";
 import type { ApiErrorBody } from "@myfinancespace/core/api";
+import { requireUser } from "@/server/api";
 import {
   estimateTranscriptionCost,
   TRANSCRIPTION_AUDIO_FIELD,
@@ -74,8 +75,10 @@ async function run(model: TranscriptionModel, audio: Uint8Array, abortSignal: Ab
   return { text: result.text, ...(typeof cost === "string" && { cost: { amount: cost, currency: "USD" } }) };
 }
 
-/** transcriptions.create */
+/** transcriptions.create. Signed-in users only, because every call spends AI credit. */
 export async function POST(request: Request) {
+  const user = await requireUser(request);
+  if (user instanceof Response) return user;
   if (Number(request.headers.get("content-length")) > TRANSCRIPTION_MAX_BYTES + FORM_OVERHEAD_BYTES) {
     return fail("audio_too_large");
   }

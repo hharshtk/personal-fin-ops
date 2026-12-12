@@ -1,23 +1,4 @@
-import type { ISODate } from "../types";
-
-interface RewardsProgram {
-  issuerUrl: string;
-  benefits: { title: string; detail: string }[];
-}
-
-type CardRewards = RewardsProgram & (
-  | {
-      kind: "points";
-      earnedLastStatement: number;
-      expiry: { points: number; date: ISODate };
-      quarter: { eligibleSpend: number; target: number; voucher: number; endsOn: ISODate };
-    }
-  | {
-      kind: "cashback";
-      lastCredit: { amount: number; date: ISODate };
-      creditedThisFY: number;
-    }
-);
+import type { CardRewards } from "../types";
 
 /** Sample rewards snapshots and public issuer terms for the demo cards. */
 export const CARD_REWARDS: Record<string, CardRewards | undefined> = {

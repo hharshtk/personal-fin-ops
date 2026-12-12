@@ -3,36 +3,10 @@
 import Link from "next/link";
 import { useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import type { ISODate, MonthKey } from "@myfinancespace/core/types";
-import {
-  AS_OF,
-  AS_OF_MONTH,
-  DAYS_LEFT_IN_MONTH,
-  accountBalance,
-  ASSET_CLASSES,
-  attentionItems,
-  budgetFor,
-  CARDS,
-  CASH_ACCOUNTS,
-  cardStatus,
-  getCommitment,
-  GOALS,
-  goalProgress,
-  ledgerAccountShort,
-  loanStatus,
-  LOANS,
-  monthFlows,
-  monthRange,
-  netWorthChange,
-  netWorthHistory,
-  netWorthNow,
-  OCCURRENCES,
-  portfolioSummary,
-} from "@myfinancespace/core/data";
+import type { ISODate, MonthKey, Occurrence } from "@myfinancespace/core/types";
 import { addMonths, formatDate, formatLongDate, formatMonth, fyLabel, fyMonth, monthOf, monthSpanLabel } from "@myfinancespace/core/format";
 import { useLedger, usePrefs, useUI } from "@/components/workspace/state";
 import { usePayOccurrence } from "@/components/workspace/actions";
-import { billFor, upcomingBills } from "@myfinancespace/core/payments";
 import { useAttentionAction } from "@/components/shell/Topbar";
 import { Money, Delta, Pct } from "@/components/ui/money";
 import { BudgetMeter, DateMark, OccurrenceTag, Progress, Section, SeverityIcon } from "@/components/ui/primitives";
@@ -42,9 +16,12 @@ import { SegmentBar } from "@/components/charts/SegmentBar";
 import { MonthSheet } from "@/components/calendar/MonthSheet";
 import { GoalStatus } from "@/components/inspector/panels";
 import { cx } from "@/components/ui/cx";
+import { ASSET_CLASSES, monthRange, shareOf } from "@myfinancespace/core/workspace";
+import { useWorkspace } from "@/components/workspace/data";
+import { EmptyPage } from "@/components/ui/EmptyPage";
+import { AddButton } from "@/components/records/AddButton";
+import { LayoutDashboard } from "lucide-react";
 
-/** Mini calendar: last month through two months ahead. */
-const CAL_RANGE: MonthKey[] = monthRange(monthOf(addMonths(`${AS_OF_MONTH}-01`, -1)), monthOf(addMonths(`${AS_OF_MONTH}-01`, 2)));
 
 function ViewLink({ href, children }: { href: string; children: React.ReactNode }) {
   return (
@@ -55,32 +32,58 @@ function ViewLink({ href, children }: { href: string; children: React.ReactNode 
 }
 
 export function Overview() {
+  const ws = useWorkspace();
+  if (ws.isEmpty) {
+    return (
+      <EmptyPage
+        title="Overview"
+        icon={LayoutDashboard}
+        heading="Your workspace is empty"
+        body="Your net worth, this month’s money in and out, upcoming bills and anything that needs attention appear here once your accounts, cards and loans are in. Nothing has been added for you. Start with the account your salary comes into."
+        action={
+          <>
+            <AddButton collection="accounts" label="Add an account" primary />
+            <AddButton collection="cards" label="Add a credit card" />
+            <AddButton collection="loans" label="Add a loan" />
+            <AddButton collection="holdings" label="Add an investment" />
+          </>
+        }
+      />
+    );
+  }
+  return <OverviewBody />;
+}
+
+function OverviewBody() {
+  const ws = useWorkspace();
   const { txns, paidOccurrences } = useLedger();
   const { prefs } = usePrefs();
   const { inspect } = useUI();
   const pay = usePayOccurrence();
   const act = useAttentionAction();
-  const [month, setMonth] = useState<MonthKey>(AS_OF_MONTH);
+  const [month, setMonth] = useState<MonthKey>(ws.month);
   const [day, setDay] = useState<ISODate | null>(null);
 
-  const nw = netWorthNow(txns);
-  const hist = netWorthHistory(txns);
-  const change = netWorthChange(txns);
-  const flows = monthFlows(txns);
+  const nw = ws.netWorthNow(txns);
+  const hist = ws.netWorthHistory(txns);
+  const change = ws.netWorthChange(txns);
+  const flows = ws.monthFlows(txns);
   const nov = flows[flows.length - 1];
   const out = nov.spending + nov.emis + nov.invested;
-  const budget = budgetFor(AS_OF_MONTH, txns);
+  const budget = ws.budgetFor(ws.month, txns);
   const budgetTotal = budget.reduce((s, b) => s + b.budget, 0);
   const spent = budget.reduce((s, b) => s + b.actual, 0);
   const goldCoin = txns.find((t) => t.description.startsWith("Tanishq"));
-  const attention = attentionItems(txns, paidOccurrences, prefs.billReminderDays);
-  const liquidAccounts = CASH_ACCOUNTS.filter((a) => a.liquid);
-  const portfolio = portfolioSummary();
-  const recent = txns.filter((t) => t.date <= AS_OF).slice(0, 8);
+  const attention = ws.attentionItems(txns, paidOccurrences, prefs.billReminderDays);
+  const liquidAccounts = ws.cashAccounts.filter((a) => a.liquid);
+  const portfolio = ws.portfolioSummary();
+  const recent = txns.filter((t) => t.date <= ws.today).slice(0, 8);
   const incomes = txns.filter((t) => t.type === "income" || t.type === "dividend" || t.type === "interest");
-  const bills = OCCURRENCES.map((o) => billFor(o, txns, paidOccurrences));
-  const upcoming = upcomingBills(txns, paidOccurrences);
+  const bills = ws.occurrences.map((o) => ws.billFor(o, txns, paidOccurrences));
+  const upcoming = ws.upcomingBills(txns, paidOccurrences);
   const dayEntries = day ? bills.filter(({ o }) => o.date === day) : [];
+  /** Mini calendar: last month through two months ahead. */
+  const CAL_RANGE: MonthKey[] = monthRange(monthOf(addMonths(`${ws.month}-01`, -1)), monthOf(addMonths(`${ws.month}-01`, 2)));
   const mi = CAL_RANGE.indexOf(month);
 
   return (
@@ -89,7 +92,7 @@ export function Overview() {
         <div>
           <h1 className="text-xl font-[650] tracking-[-0.01em]">Overview</h1>
           <p className="mt-0.5 text-sm text-ink-3">
-            {formatLongDate(AS_OF)} · {fyLabel(AS_OF, prefs.fyStartMonth)}, month {fyMonth(AS_OF, prefs.fyStartMonth)} of 12
+            {formatLongDate(ws.today)} · {fyLabel(ws.today, prefs.fyStartMonth)}, month {fyMonth(ws.today, prefs.fyStartMonth)} of 12
           </p>
         </div>
         <Link href="/financial-plan" className="btn">
@@ -104,14 +107,14 @@ export function Overview() {
             <Link href="/net-worth" className="label hover:text-pen">
               Net worth
             </Link>
-            <span className="text-xs text-ink-3">24 months</span>
+            <span className="text-xs text-ink-3">{hist.length === 1 ? "this month" : `${hist.length} months`}</span>
           </div>
           <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <Link href="/net-worth" className="figure text-[40px] text-ink hover:text-pen">
               <Money value={nw.netWorth} compact="pref" />
             </Link>
             <span className="text-sm">
-              <Delta value={change.amount} pct={change.pct} /> <span className="text-ink-3">{`since ${formatMonth(change.sinceMonth, "MMMM")}`}</span>
+              <Delta value={change.amount} pct={change.pct} /> {change.sinceMonth && <span className="text-ink-3">{`since ${formatMonth(change.sinceMonth, "MMMM")}`}</span>}
             </span>
           </div>
           <TrendChart
@@ -145,8 +148,8 @@ export function Overview() {
             {liquidAccounts.map((a) => (
               <li key={a.id}>
                 <button type="button" onClick={() => inspect({ kind: "account", id: a.id })} className="flex w-full items-baseline justify-between gap-3 rounded-[3px] px-1.5 py-1 text-sm hover:bg-paper-2">
-                  <span className="truncate text-ink-2">{ledgerAccountShort(a.id)}</span>
-                  <Money value={accountBalance(a.id, txns)} className="num text-ink" />
+                  <span className="truncate text-ink-2">{ws.ledgerAccountShort(a.id)}</span>
+                  <Money value={ws.accountBalance(a.id, txns)} className="num text-ink" />
                 </button>
               </li>
             ))}
@@ -159,9 +162,9 @@ export function Overview() {
         <div className="px-4 py-4 md:px-5 @6xl:col-span-4">
           <div className="flex items-baseline justify-between">
             <Link href="/budget" className="label hover:text-pen">
-              {`${formatMonth(AS_OF_MONTH, "MMMM")} so far`}
+              {`${formatMonth(ws.month, "MMMM")} so far`}
             </Link>
-            <span className="text-xs text-ink-3">{`${DAYS_LEFT_IN_MONTH} days left`}</span>
+            <span className="text-xs text-ink-3">{`${ws.daysLeftInMonth} days left`}</span>
           </div>
           <dl className="mt-2 space-y-1.5 text-sm">
             <div className="flex justify-between">
@@ -173,13 +176,13 @@ export function Overview() {
             <div>
               <div className="flex justify-between">
                 <dt className="text-ink-2">
-                  Spending <span className="text-ink-3">· {Math.round((spent / budgetTotal) * 100)}% of budget</span>
+                  Spending <span className="text-ink-3">· {Math.round(shareOf(spent, budgetTotal))}% of budget</span>
                 </dt>
                 <dd>
                   <Money value={-nov.spending} className="num" />
                 </dd>
               </div>
-              <BudgetMeter ratio={spent / budgetTotal} className="mt-1" height={4} />
+              <BudgetMeter ratio={budgetTotal ? spent / budgetTotal : 0} className="mt-1" height={4} />
             </div>
             <div className="flex justify-between">
               <dt className="text-ink-2">Loan EMIs</dt>
@@ -218,13 +221,13 @@ export function Overview() {
           className="@5xl:col-span-8"
           id="sheet"
           title={formatMonth(month, "MMMM yyyy")}
-          meta={month === AS_OF_MONTH ? "What has cleared, what is still due" : undefined}
+          meta={month === ws.month ? "What has cleared, what is still due" : undefined}
           actions={
             <>
               <button type="button" className="btn btn-ghost btn-sm btn-icon" disabled={mi <= 0} onClick={() => (setMonth(CAL_RANGE[mi - 1]), setDay(null))} aria-label="Previous month">
                 <ChevronLeft size={16} aria-hidden />
               </button>
-              <button type="button" className="btn btn-sm" disabled={month === AS_OF_MONTH} onClick={() => (setMonth(AS_OF_MONTH), setDay(null))}>
+              <button type="button" className="btn btn-sm" disabled={month === ws.month} onClick={() => (setMonth(ws.month), setDay(null))}>
                 This month
               </button>
               <button type="button" className="btn btn-ghost btn-sm btn-icon" disabled={mi >= CAL_RANGE.length - 1} onClick={() => (setMonth(CAL_RANGE[mi + 1]), setDay(null))} aria-label="Next month">
@@ -309,12 +312,12 @@ export function Overview() {
 
       {/* ───── What changed: spending, flows, activity ───── */}
       <div className="grid gap-px border-b border-rule bg-rule @3xl:grid-cols-2 @6xl:grid-cols-3 [&>*]:bg-paper">
-        <Section title="Budget exceptions" meta={formatMonth(AS_OF_MONTH, "MMMM")} actions={<ViewLink href="/budget">Budget</ViewLink>} bodyClassName="px-4 pb-4 md:px-5">
+        <Section title="Budget exceptions" meta={formatMonth(ws.month, "MMMM")} actions={<ViewLink href="/budget">Budget</ViewLink>} bodyClassName="px-4 pb-4 md:px-5">
           <div className="flex items-baseline justify-between text-sm">
             <span className="text-ink-2">
               <Money value={spent} className="font-semibold text-ink" /> of <Money value={budgetTotal} /> spent
             </span>
-            <Pct value={(spent / budgetTotal) * 100} decimals={0} className="text-ink-3" />
+            <Pct value={shareOf(spent, budgetTotal)} decimals={0} className="text-ink-3" />
           </div>
           <ul className="mt-3 space-y-2.5">
             {[...budget]
@@ -338,13 +341,13 @@ export function Overview() {
 
         <Section title="Cash flow" meta="last 6 months" actions={<ViewLink href="/reports">Reports</ViewLink>} bodyClassName="px-4 pb-4 md:px-5">
           <Columns
-            label={`Money in versus money out, ${monthSpanLabel(flows[flows.length - 6].month, flows[flows.length - 1].month)}`}
+            label={`Money in versus money out, ${monthSpanLabel(flows.slice(-6)[0].month, flows[flows.length - 1].month)}`}
             height={136}
             data={flows.slice(-6).map((f) => ({
               label: formatMonth(f.month, "MMM"),
-              title: formatMonth(f.month, "MMMM yyyy") + (f.month === AS_OF_MONTH ? " (to date)" : ""),
+              title: formatMonth(f.month, "MMMM yyyy") + (f.month === ws.month ? " (to date)" : ""),
               values: { income: f.income, spending: f.spending, invested: f.invested, emis: f.emis },
-              highlight: f.month === AS_OF_MONTH,
+              highlight: f.month === ws.month,
             }))}
             series={[
               { key: "income", label: "Money in", color: "var(--c1)" },
@@ -363,7 +366,7 @@ export function Overview() {
                   <DateMark date={t.date} className="w-[50px] shrink-0" />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm text-ink">{t.description}</span>
-                    <span className="block truncate text-xs text-ink-3">{ledgerAccountShort(t.accountId)}</span>
+                    <span className="block truncate text-xs text-ink-3">{ws.ledgerAccountShort(t.accountId)}</span>
                   </span>
                   <Money value={t.amount} tone="flow" className="num text-sm" />
                 </button>
@@ -394,7 +397,7 @@ export function Overview() {
                 <Link href={`/investments?class=${c.id}`} className="group flex items-center gap-2 text-sm">
                   <span className="size-2.5 shrink-0 rounded-[2px]" style={{ background: `var(--c${c.slot})` }} aria-hidden />
                   <span className="min-w-0 flex-1 truncate text-ink-2 group-hover:text-pen">{ASSET_CLASSES.find((a) => a.id === c.id)!.name}</span>
-                  <Pct value={(c.current / portfolio.current) * 100} decimals={0} className="num w-10 text-right text-xs text-ink-3" />
+                  <Pct value={shareOf(c.current, portfolio.current)} decimals={0} className="num w-10 text-right text-xs text-ink-3" />
                   <Money value={c.current} compact className="num w-16 text-right text-ink" />
                 </Link>
               </li>
@@ -404,8 +407,8 @@ export function Overview() {
 
         <Section title="Loans & cards" actions={<ViewLink href="/liabilities">Liabilities</ViewLink>} bodyClassName="px-4 pb-4 md:px-5">
           <ul className="space-y-3">
-            {LOANS.map((l) => {
-              const s = loanStatus(l.id);
+            {ws.loans.map((l) => {
+              const s = ws.loanStatus(l.id);
               return (
                 <li key={l.id}>
                   <button type="button" onClick={() => inspect({ kind: "loan", id: l.id })} className="group block w-full text-left">
@@ -424,8 +427,8 @@ export function Overview() {
                 </li>
               );
             })}
-            {CARDS.map((c) => {
-              const s = cardStatus(c.id, txns);
+            {ws.cards.map((c) => {
+              const s = ws.cardStatus(c.id, txns);
               return (
                 <li key={c.id}>
                   <button type="button" onClick={() => inspect({ kind: "card", id: c.id })} className="group flex w-full items-baseline justify-between gap-2 text-left text-sm">
@@ -442,8 +445,8 @@ export function Overview() {
 
         <Section className="@3xl:col-span-2 @6xl:col-span-1" title="Goals" actions={<ViewLink href="/goals">All goals</ViewLink>} bodyClassName="px-4 pb-4 md:px-5">
           <ul className="space-y-3">
-            {GOALS.map((g) => {
-              const p = goalProgress(g.id);
+            {ws.goals.map((g) => {
+              const p = ws.goalProgress(g.id);
               return (
                 <li key={g.id}>
                   <button type="button" onClick={() => inspect({ kind: "goal", id: g.id })} className="group block w-full text-left">
@@ -474,15 +477,16 @@ function OccList({
   onOpen,
   onPay,
 }: {
-  entries: { o: (typeof OCCURRENCES)[number]; status: (typeof OCCURRENCES)[number]["status"]; paidOn?: string; amount: number }[];
+  entries: { o: Occurrence; status: Occurrence["status"]; paidOn?: string; amount: number }[];
   onOpen: (id: string) => void;
-  onPay: (o: (typeof OCCURRENCES)[number]) => void;
+  onPay: (o: Occurrence) => void;
 }) {
+  const ws = useWorkspace();
   if (!entries.length) return <p className="text-sm text-ink-3">Nothing due in the next 10 days.</p>;
   return (
     <ul className="grid gap-x-6 @3xl:grid-cols-2">
       {entries.map(({ o, status, paidOn, amount }) => {
-        const c = getCommitment(o.commitmentId)!;
+        const c = ws.getCommitment(o.commitmentId)!;
         return (
           <li key={o.id} className="flex items-center gap-3 border-b border-rule py-1.5 last:border-b-0 @3xl:[&:nth-last-child(2):nth-child(odd)]:border-b-0">
             <DateMark date={o.date} tone={status === "due" || status === "overdue" ? "due" : "default"} className="w-[50px] shrink-0" />

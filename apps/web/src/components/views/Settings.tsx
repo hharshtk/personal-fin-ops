@@ -1,15 +1,17 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { RotateCcw, RotateCw } from "lucide-react";
+import { RotateCw } from "lucide-react";
 import type { AiCredits } from "@myfinancespace/core/ai-credits";
-import { AS_OF, PROFILE } from "@myfinancespace/core/data";
 import { formatDate, formatMoney, formatUsd, fyLabel } from "@myfinancespace/core/format";
 import { TRANSCRIPTION_MODELS } from "@myfinancespace/core/transcription";
-import { useEmployeeEquity, useLedger, usePrefs, useUI, type Prefs } from "@/components/workspace/state";
+import { usePrefs, useUI, type Prefs } from "@/components/workspace/state";
+import { CategoriesSection } from "@/components/records/Categories";
 import { useDensity, useRail, useTheme, type ThemePref } from "@/components/shell/theme";
 import { PageHeader } from "@/components/ui/primitives";
 import { cx } from "@/components/ui/cx";
+import { authClient, signOutAndReload } from "@/components/auth/client";
+import { useAccount, useWorkspace } from "@/components/workspace/data";
 
 function Row({ label, hint, children, id }: { label: string; hint?: ReactNode; children: ReactNode; id?: string }) {
   return (
@@ -131,6 +133,8 @@ function AiCreditsBalance() {
 }
 
 const SECTIONS = [
+  { id: "account", label: "Account" },
+  { id: "categories", label: "Categories" },
   { id: "appearance", label: "Appearance" },
   { id: "numbers", label: "Numbers & currency" },
   { id: "calendar", label: "Financial year & calendar" },
@@ -140,11 +144,35 @@ const SECTIONS = [
   { id: "data", label: "Data" },
 ];
 
+/** Who is signed in, and the way out. */
+function AccountSection() {
+  const { data } = authClient.useSession();
+  const { toast } = useUI();
+  const [signingOut, setSigningOut] = useState(false);
+  async function signOut() {
+    setSigningOut(true);
+    if (await signOutAndReload()) return;
+    setSigningOut(false);
+    toast({ message: "Couldn't sign out. Try again.", tone: "critical" });
+  }
+  return (
+    <section id="account" aria-labelledby="h-account" className="scroll-mt-16">
+      <h2 id="h-account" className="section-title mb-1">
+        Account
+      </h2>
+      <Row label={data ? data.user.name : "Signed in"} hint={data?.user.email}>
+        <button type="button" className="btn min-h-11 sm:min-h-0" onClick={signOut} disabled={signingOut}>
+          {signingOut ? "Signing out…" : "Sign out"}
+        </button>
+      </Row>
+    </section>
+  );
+}
+
 export function SettingsView() {
+  const { profile } = useAccount();
+  const ws = useWorkspace();
   const { prefs, setPref, resetPrefs } = usePrefs();
-  const { sessionChanges: ledgerChanges, resetSession } = useLedger();
-  const { changes: equityChanges, resetEquity } = useEmployeeEquity();
-  const sessionChanges = ledgerChanges + equityChanges;
   const { toast } = useUI();
   const theme = useTheme();
   const density = useDensity();
@@ -154,7 +182,7 @@ export function SettingsView() {
 
   return (
     <div>
-      <PageHeader title="Settings" meta={`${PROFILE.name} · preferences apply to this browser`} />
+      <PageHeader title="Settings" meta={`${profile.displayName} · changes save to your account`} />
       <div className="mt-4 grid gap-8 border-t border-rule px-4 pt-2 pb-10 md:px-6 lg:grid-cols-[200px_1fr]">
         <nav aria-label="Settings sections" className="hidden lg:block">
           <ul className="sticky top-16 space-y-0.5 pt-4">
@@ -168,6 +196,10 @@ export function SettingsView() {
           </ul>
         </nav>
         <div className="max-w-3xl space-y-8 pt-4">
+          <AccountSection />
+
+          <CategoriesSection />
+
           <section id="appearance" aria-labelledby="h-appearance" className="scroll-mt-16">
             <h2 id="h-appearance" className="section-title mb-1">
               Appearance
@@ -246,7 +278,7 @@ export function SettingsView() {
             <h2 id="h-calendar" className="section-title mb-1">
               Financial year & calendar
             </h2>
-            <Row label="Financial year starts" hint={`Today falls in ${fyLabel(AS_OF, prefs.fyStartMonth)}.`}>
+            <Row label="Financial year starts" hint={`Today falls in ${fyLabel(ws.today, prefs.fyStartMonth)}.`}>
               <select className="select w-[220px]" value={prefs.fyStartMonth} onChange={(e) => setPref("fyStartMonth", Number(e.target.value) as 1 | 4)} aria-label="Financial year starts">
                 <option value={4}>April (Indian FY)</option>
                 <option value={1}>January (calendar year)</option>
@@ -320,24 +352,16 @@ export function SettingsView() {
             <h2 id="h-data" className="section-title mb-1">
               Data
             </h2>
-            <Row label="Demonstration data" hint={`Every figure is synthetic, fixed as of ${formatDate(AS_OF)}. Bank, fund and insurer names are labels only; nothing is connected.`}>
-              <span className="text-sm text-ink-3">Read only</span>
-            </Row>
-            <Row label="Changes made in this session" hint="Changes to transactions, bills and employee equity disappear when you reload.">
-              <button
-                type="button"
-                className="btn"
-                disabled={!sessionChanges}
-                onClick={() => {
-                  resetSession();
-                  resetEquity();
-                  toast({ message: "Session changes cleared" });
-                }}
-              >
-                <RotateCcw size={14} aria-hidden /> Undo {sessionChanges || "no"} {sessionChanges === 1 ? "change" : "changes"}
-              </button>
-            </Row>
-            <Row label="Preferences" hint="Number, calendar, alert and voice settings above.">
+            {profile.isDemo ? (
+              <Row label="Demonstration data" hint={`Every figure is synthetic, as of ${formatDate(ws.today)}. Bank, fund and insurer names are labels only; nothing is connected.`}>
+                <span className="text-sm text-ink-3">Sample account</span>
+              </Row>
+            ) : (
+              <Row label="Your records" hint="Everything here is what this account holds. A new account starts empty: nothing is added for you.">
+                <span className="text-sm text-ink-3">{ws.isEmpty ? "Empty" : "Saved"}</span>
+              </Row>
+            )}
+            <Row label="Preferences" hint="Number, calendar, alert and voice settings above. They are saved to your account and apply on every device.">
               <button
                 type="button"
                 className="btn"

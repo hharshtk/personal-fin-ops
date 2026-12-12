@@ -2,11 +2,14 @@ import { gateway } from "ai";
 import { connection } from "next/server";
 import type { AiCredits } from "@myfinancespace/core/ai-credits";
 import type { ApiErrorBody } from "@myfinancespace/core/api";
+import { requireUser } from "@/server/api";
 
-/** aiCredits.get */
-export async function GET() {
+/** aiCredits.get. Signed-in users only. */
+export async function GET(request: Request) {
   // The balance changes with every AI call, so never prerender it at build time.
   await connection();
+  const user = await requireUser(request);
+  if (user instanceof Response) return user;
   try {
     const { balance, totalUsed } = await gateway.getCredits();
     return Response.json(

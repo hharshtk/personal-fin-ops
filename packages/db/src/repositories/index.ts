@@ -27,6 +27,7 @@ import {
   transactionMapping,
 } from "./mappings";
 import { recordRepository } from "./records";
+import { billSchedule } from "./schedule";
 import { userRepository } from "./users";
 import { workspaceQuery } from "./workspace";
 
@@ -51,7 +52,7 @@ function repositorySet(db: Database) {
     goals: goalRepository(db),
     commitments: recordRepository(db, commitmentMapping),
     statements: recordRepository(db, statementMapping),
-    occurrences: { ...recordRepository(db, occurrenceMapping), listWithStatus: ledger.occurrences },
+    occurrences: { ...recordRepository(db, occurrenceMapping), listWithStatus: ledger.occurrences, ...billSchedule(db) },
     transactions: { ...recordRepository(db, transactionMapping), page: ledger.transactionPage },
     netWorthSnapshots: recordRepository(db, netWorthSnapshotMapping),
     cardRewards: recordRepository(db, cardRewardsMapping),

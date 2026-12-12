@@ -24,9 +24,9 @@ import {
   SIPS,
   STATEMENTS,
   TRANSACTIONS,
+  DEMO_DATA,
   cardStatus,
 } from "@myfinancespace/core/data";
-import { CARD_OPENING } from "@myfinancespace/core/data/core";
 import { DEFAULT_ACCOUNT_PREFERENCES } from "@myfinancespace/core/preferences";
 import type { Repositories } from "../repositories";
 import { DEMO_EMAIL, billPaidBy, cardCommitmentOf, netWorthPast } from "./demo";
@@ -79,9 +79,13 @@ export async function verifyDemoWorkspace(r: Repositories, userId: string, ids: 
   check("categories", ws.categories, CATEGORIES);
   check("cash accounts and their balances", ws.cashAccounts, CASH_ACCOUNTS);
   check("cards", ws.cards, CARDS);
-  check("card opening outstanding", ws.cardOpening, CARD_OPENING);
+  check("opening balances", ws.openingBalances, DEMO_DATA.openingBalances);
   check("loans", ws.loans, LOANS);
-  check("holdings", ws.holdings, HOLDINGS);
+  check(
+    "holdings",
+    ws.holdings,
+    HOLDINGS.map((h) => ({ ...h, valuedOn: AS_OF })),
+  );
   check("SIPs", byKey(ws.sips, (s) => s.id), byKey(SIPS, (s) => s.id));
   check("assets", ws.assets, ASSETS);
   check("policies", ws.policies, POLICIES);

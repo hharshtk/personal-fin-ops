@@ -1,5 +1,5 @@
 /** Figures for one account or deposit. */
-import type { LedgerRow } from "./data";
+import type { LedgerRow } from "./workspace";
 import { addDays, diffDays } from "./format";
 import type { CashAccount, ISODate } from "./types";
 

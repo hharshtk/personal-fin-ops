@@ -7,20 +7,24 @@ import { Bell, ChevronRight, Menu, Moon, Plus, Search, Sun } from "lucide-react"
 import { activeNav } from "./nav";
 import { useTheme } from "./theme";
 import { useLedger, usePrefs, useUI } from "@/components/workspace/state";
-import { attentionItems, entityHref, getAccount, getCard, getLoan, PROFILE, AS_OF } from "@myfinancespace/core/data";
+import { initialsOf } from "@myfinancespace/core/auth";
+import { authClient, signOutAndReload } from "@/components/auth/client";
 import { formatDate, fyLabel } from "@myfinancespace/core/format";
 import { SeverityIcon } from "@/components/ui/primitives";
 import { cx } from "@/components/ui/cx";
 import type { AttentionItem } from "@myfinancespace/core/types";
+import { entityHref } from "@myfinancespace/core/workspace";
+import { useAccount, useWorkspace } from "@/components/workspace/data";
+import type { Workspace } from "@myfinancespace/core/workspace";
 
-function crumbFor(pathname: string): { label: string; href?: string }[] {
+function crumbFor(pathname: string, ws: Workspace): { label: string; href?: string }[] {
   const nav = activeNav(pathname);
   if (!nav) return [{ label: "Not found" }];
   const crumbs: { label: string; href?: string }[] = [{ label: nav.label, href: nav.href }];
   const seg = pathname.split("/").filter(Boolean);
   if (seg.length > 1) {
     const id = decodeURIComponent(seg[1]);
-    const name = getAccount(id)?.name ?? getCard(id)?.name ?? getLoan(id)?.name;
+    const name = ws.getAccount(id)?.name ?? ws.getCard(id)?.name ?? ws.getLoan(id)?.name;
     crumbs.push({ label: name ?? id });
   }
   return crumbs;
@@ -36,10 +40,11 @@ export function useAttentionAction() {
 }
 
 function AttentionMenu() {
+  const ws = useWorkspace();
   const [open, setOpen] = useState(false);
   const { txns, paidOccurrences } = useLedger();
   const { prefs } = usePrefs();
-  const items = attentionItems(txns, paidOccurrences, prefs.billReminderDays);
+  const items = ws.attentionItems(txns, paidOccurrences, prefs.billReminderDays);
   const critical = items.filter((i) => i.severity === "critical").length;
   const act = useAttentionAction();
   const ref = useRef<HTMLDivElement>(null);
@@ -119,9 +124,73 @@ function AttentionMenu() {
   );
 }
 
+/** The signed-in user's initials. Opens who is signed in, Settings and Sign out. */
+function AccountMenu() {
+  const [open, setOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const { data } = authClient.useSession();
+  const { toast } = useUI();
+  const ref = useRef<HTMLDivElement>(null);
+  const name = data?.user.name;
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+  // Close when this route is hidden by Activity
+  useLayoutEffect(() => () => setOpen(false), []);
+
+  async function signOut() {
+    setSigningOut(true);
+    if (await signOutAndReload()) return;
+    setSigningOut(false);
+    toast({ message: "Couldn't sign out. Try again.", tone: "critical" });
+  }
+
+  return (
+    <div className="relative ml-0.5" ref={ref}>
+      <button
+        type="button"
+        className="grid size-7 shrink-0 place-items-center rounded-full bg-paper-3 text-[11px] font-bold text-ink-2 hover:bg-pen-wash hover:text-pen"
+        aria-label={name ? `Account: ${name}` : "Account"}
+        aria-expanded={open}
+        aria-haspopup="true"
+        onClick={() => setOpen((o) => !o)}
+      >
+        {name ? initialsOf(name) : ""}
+      </button>
+      {open && (
+        <div className="anim-pop absolute top-full right-0 z-50 mt-2 w-[260px] max-w-[calc(100vw-24px)] overflow-hidden rounded-md border border-rule-2 bg-paper shadow-[var(--shadow-pop)]">
+          <div className="border-b border-rule px-4 py-3">
+            <span className="block truncate text-sm font-semibold text-ink">{data?.user.name ?? "Signed in"}</span>
+            {data && <span className="mt-0.5 block truncate text-xs text-ink-3">{data.user.email}</span>}
+          </div>
+          <Link href="/settings" className="block border-b border-rule px-4 py-2.5 text-sm text-ink hover:bg-paper-2" onClick={() => setOpen(false)}>
+            Settings
+          </Link>
+          <button type="button" className="block w-full px-4 py-2.5 text-left text-sm text-ink hover:bg-paper-2 disabled:opacity-50" onClick={signOut} disabled={signingOut}>
+            {signingOut ? "Signing out…" : "Sign out"}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function Topbar() {
+  const ws = useWorkspace();
+  const { profile } = useAccount();
   const pathname = usePathname();
-  const crumbs = crumbFor(pathname);
+  const crumbs = crumbFor(pathname, ws);
   const { setPaletteOpen, setNavOpen, inspect } = useUI();
   const { resolved, toggle } = useTheme();
   const { prefs } = usePrefs();
@@ -172,9 +241,9 @@ export function Topbar() {
 
       <span
         className="hidden h-8 items-center rounded-[3px] px-2 text-xs whitespace-nowrap text-ink-3 xl:inline-flex"
-        title="All figures are demonstration data, fixed at this date"
+        title={profile.isDemo ? "All figures are demonstration data" : "Today, in your time zone"}
       >
-        {fyLabel(AS_OF, prefs.fyStartMonth)} · as of&nbsp;<span className="font-semibold text-ink-2">{formatDate(AS_OF, "d MMM yyyy")}</span>
+        {fyLabel(ws.today, prefs.fyStartMonth)} · as of&nbsp;<span className="font-semibold text-ink-2">{formatDate(ws.today, "d MMM yyyy")}</span>
       </span>
 
       <button type="button" className="btn btn-primary hidden sm:inline-flex" onClick={() => inspect({ kind: "new-transaction", id: "new" })} title="Add transaction (N)">
@@ -190,14 +259,7 @@ export function Topbar() {
       <button type="button" className="btn btn-ghost btn-icon" onClick={toggle} aria-label={resolved === "dark" ? "Switch to light theme" : "Switch to dark theme"}>
         {resolved === "dark" ? <Sun size={17} aria-hidden /> : <Moon size={17} aria-hidden />}
       </button>
-      <Link
-        href="/settings"
-        className="ml-0.5 grid size-7 shrink-0 place-items-center rounded-full bg-paper-3 text-[11px] font-bold text-ink-2 hover:bg-pen-wash hover:text-pen"
-        aria-label={`${PROFILE.name}: settings`}
-        title={PROFILE.name}
-      >
-        {PROFILE.initials}
-      </Link>
+      <AccountMenu />
     </header>
   );
 }

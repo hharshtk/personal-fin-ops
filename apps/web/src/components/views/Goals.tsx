@@ -1,50 +1,78 @@
 "use client";
 
-import { CASH_ACCOUNTS, GOALS, HOLDINGS, goalProgress, ledgerAccountName } from "@myfinancespace/core/data";
-import { AS_OF } from "@myfinancespace/core/data";
-import { durationLabel, formatDate, monthsBetween } from "@myfinancespace/core/format";
+import { countLabel, durationLabel, formatDate, monthsBetween } from "@myfinancespace/core/format";
 import { useUI } from "@/components/workspace/state";
+import { AddButton } from "@/components/records/AddButton";
 import { Money, Pct } from "@/components/ui/money";
 import { Metric, MetricStrip, PageHeader, Progress, Section } from "@/components/ui/primitives";
 import { GoalStatus } from "@/components/inspector/panels";
 import { cx } from "@/components/ui/cx";
 import { TableWrap } from "@/components/ui/table";
+import { useWorkspace } from "@/components/workspace/data";
+import { EmptyPage } from "@/components/ui/EmptyPage";
+import { Target } from "lucide-react";
 
 export function GoalsView() {
+  const ws = useWorkspace();
+  if (!ws.goals.length) {
+    return (
+      <EmptyPage
+        title="Goals"
+        icon={Target}
+        heading="No goals yet"
+        body="Goals you save towards appear here with their target, what is already set aside, and whether you are on track."
+        action={<AddButton collection="goals" label="Add a goal" primary />}
+      />
+    );
+  }
+  return <GoalsViewBody />;
+}
+
+function GoalsViewBody() {
+  const ws = useWorkspace();
   const { inspect, inspector } = useUI();
-  const goals = [...GOALS].sort((a, b) => (a.targetDate < b.targetDate ? -1 : 1)).map((g) => ({ g, p: goalProgress(g.id) }));
+  const goals = [...ws.goals].sort((a, b) => (a.targetDate < b.targetDate ? -1 : 1)).map((g) => ({ g, p: ws.goalProgress(g.id) }));
   const saved = goals.reduce((s, x) => s + x.p.saved, 0);
   const target = goals.reduce((s, x) => s + x.g.target, 0);
   const monthly = goals.reduce((s, x) => s + x.g.monthlyPlan, 0);
   const behind = goals.filter((x) => x.g.status === "behind").length;
-  const allocated = new Set(GOALS.flatMap((g) => g.allocations.map((a) => a.ref.id)));
-  const freeAccounts = CASH_ACCOUNTS.filter((a) => !allocated.has(a.id));
-  const freeHoldings = HOLDINGS.filter((h) => !allocated.has(h.id));
+  const allocated = new Set(ws.goals.flatMap((g) => g.allocations.map((a) => a.ref.id)));
+  const freeAccounts = ws.cashAccounts.filter((a) => !allocated.has(a.id));
+  const freeHoldings = ws.holdings.filter((h) => !allocated.has(h.id));
   const selected = inspector?.kind === "goal" ? inspector.id : null;
-  // Square-root time scale: the next few years get most of the width
-  const years = (date: string) => Math.max(0, Number(date.slice(0, 4)) + (Number(date.slice(5, 7)) - 1) / 12 - 2026.83);
-  const pos = (date: string) => (Math.sqrt(years(date)) / Math.sqrt(24.5)) * 100;
+  // Square-root time scale from today: the next few years get most of the width
+  const yearOf = (date: string) => Number(date.slice(0, 4)) + (Number(date.slice(5, 7)) - 1) / 12;
+  const years = (date: string) => Math.max(0, yearOf(date) - yearOf(ws.today));
+  const horizon = Math.max(5, ...ws.goals.map((g) => years(g.targetDate))) * 1.05;
+  const pos = (date: string) => (Math.sqrt(years(date)) / Math.sqrt(horizon)) * 100;
+  const thisYear = Number(ws.today.slice(0, 4));
+  const ticks = [1, 4, 9, 14, 24, 34, 44].map((n) => thisYear + n).filter((y) => years(`${y}-01-01`) <= horizon);
+  const behindNames = goals.filter((x) => x.g.status === "behind").map((x) => x.g.name);
 
   return (
     <div>
-      <PageHeader title="Goals" meta="What you're working towards, and the money already set aside for each" />
+      <PageHeader
+        title="Goals"
+        meta="What you're working towards, and the money already set aside for each"
+        actions={<AddButton collection="goals" label="Add goal" primary />}
+      />
       <MetricStrip className="mt-4">
-        <Metric label="Set aside" value={<Money value={saved} compact="pref" />} sub={`across ${GOALS.length} goals`} size="lg" />
+        <Metric label="Set aside" value={<Money value={saved} compact="pref" />} sub={`across ${countLabel(ws.goals.length, "goal")}`} size="lg" />
         <Metric label="Total targets" value={<Money value={target} compact="pref" />} sub="in today's money" />
         <Metric label="Planned each month" value={<Money value={monthly} />} sub="SIPs, deposits and transfers" />
-        <Metric label="Behind plan" value={`${behind} of ${GOALS.length}`} sub={behind ? "Emergency fund, Executive MBA" : "All on track"} />
+        <Metric label="Behind plan" value={`${behind} of ${ws.goals.length}`} sub={behind ? behindNames.join(", ") : "All on track"} />
       </MetricStrip>
 
       <Section title="Timeline" meta="years from today, compressed so near goals have room" bodyClassName="px-4 pb-5 md:px-6">
         <div className="relative mx-2 mt-1 h-[112px]">
           <div className="absolute inset-x-0 top-[56px] h-px bg-rule-2" />
-          {[2027, 2030, 2035, 2040, 2050].map((y) => (
+          {ticks.map((y) => (
             <span key={y} className="absolute top-[60px] -translate-x-1/2 text-[11px] text-ink-3" style={{ left: `${pos(`${y}-01-01`)}%` }}>
               <span className="mx-auto mb-0.5 block h-1.5 w-px bg-rule-2" />
               {y}
             </span>
           ))}
-          <span className="absolute top-[50px] size-3 -translate-x-1/2 rounded-full bg-paper ring-2 ring-pen" style={{ left: `${pos(AS_OF)}%` }} title="Today" />
+          <span className="absolute top-[50px] size-3 -translate-x-1/2 rounded-full bg-paper ring-2 ring-pen" style={{ left: `${pos(ws.today)}%` }} title="Today" />
           {goals.map(({ g }, i) => {
             const lane = [0, 2, 1, 3][i % 4];
             const above = lane < 2;
@@ -85,12 +113,12 @@ export function GoalsView() {
                     <div className="font-medium text-ink">{g.name}</div>
                     <div className="truncate text-xs text-ink-3">
                       {g.allocations.length} {g.allocations.length === 1 ? "source" : "sources"} ·{" "}
-                      {g.allocations.map((a) => (a.ref.kind === "holding" ? HOLDINGS.find((h) => h.id === a.ref.id)?.name : ledgerAccountName(a.ref.id, { withMask: false }))).join(", ")}
+                      {g.allocations.map((a) => (a.ref.kind === "holding" ? ws.holdings.find((h) => h.id === a.ref.id)?.name : ws.ledgerAccountName(a.ref.id, { withMask: false }))).join(", ")}
                     </div>
                   </td>
                   <td>
                     <div className="text-ink">{formatDate(g.targetDate, "MMM yyyy")}</div>
-                    <div className="text-xs text-ink-3">{durationLabel(Math.max(0, monthsBetween(AS_OF, g.targetDate)))} away</div>
+                    <div className="text-xs text-ink-3">{durationLabel(Math.max(0, monthsBetween(ws.today, g.targetDate)))} away</div>
                   </td>
                   <td className="r num">
                     <Money value={p.saved} compact className="font-semibold" /> <span className="text-ink-3">/ <Money value={g.target} compact /></span>
@@ -117,7 +145,7 @@ export function GoalsView() {
 
       <Section title="Not assigned to any goal" meta="free to earmark" className="border-t border-rule" bodyClassName="px-4 pb-6 md:px-6">
         <div className="grid gap-x-10 gap-y-1 sm:grid-cols-2 lg:grid-cols-3">
-          {[...freeAccounts.map((a) => ({ id: a.id, kind: "account" as const, label: ledgerAccountName(a.id), value: a.balance })), ...freeHoldings.map((h) => ({ id: h.id, kind: "holding" as const, label: h.name, value: h.current }))]
+          {[...freeAccounts.map((a) => ({ id: a.id, kind: "account" as const, label: ws.ledgerAccountName(a.id), value: a.balance })), ...freeHoldings.map((h) => ({ id: h.id, kind: "holding" as const, label: h.name, value: h.current }))]
             .sort((a, b) => b.value - a.value)
             .map((x) => (
               <button key={x.id} type="button" onClick={() => inspect({ kind: x.kind, id: x.id })} className="flex items-baseline justify-between gap-3 border-b border-rule py-1.5 text-left text-sm hover:text-pen">

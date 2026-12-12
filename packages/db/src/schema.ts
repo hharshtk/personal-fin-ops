@@ -152,6 +152,8 @@ export const users = pgTable(
     id: id(),
     displayName: text("display_name").notNull(),
     email: text("email"),
+    emailVerified: boolean("email_verified").notNull().default(false),
+    image: text("image"),
     city: text("city"),
     employer: text("employer"),
     jobTitle: text("job_title"),
@@ -193,6 +195,79 @@ export const userPreferences = pgTable(
     check("user_preferences_bill_reminder_days_check", sql`${t.billReminderDays} >= 0`),
     check("user_preferences_budget_alert_at_check", sql`${t.budgetAlertAt} > 0`),
   ],
+);
+
+/* ───────────── Sign-in (Better Auth) ───────────── */
+
+/*
+ * The tables Better Auth keeps, under its field names (see src/auth.ts). They
+ * hold sign-in state, not financial records, so they don't follow the record
+ * conventions: no soft deletes, nothing syncs to devices, and Better Auth
+ * creates and deletes rows itself. Ids are still UUIDv7s, and erasing a user
+ * removes all of them.
+ */
+
+/** A signed-in device. `token` is what the web cookie and a native app's bearer header carry. */
+export const authSessions = pgTable(
+  "auth_sessions",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    token: text("token").notNull().unique("auth_sessions_token_key"),
+    expiresAt: instant("expires_at").notNull(),
+    ipAddress: text("ip_address"),
+    userAgent: text("user_agent"),
+    createdAt: created(),
+    updatedAt: updated(),
+  },
+  (t): PgTableExtraConfigValue[] => [index("auth_sessions_user_id_idx").on(t.userId)],
+);
+
+/**
+ * A way to sign in to a user. The email-and-password account has provider
+ * `credential` and keeps the password hash. A Google sign-in, later, is another
+ * row for the same user with provider `google`.
+ */
+export const authAccounts = pgTable(
+  "auth_accounts",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    providerId: text("provider_id").notNull(),
+    /** The user's id at the provider. For `credential`, the user's own id. */
+    accountId: text("account_id").notNull(),
+    password: text("password"),
+    accessToken: text("access_token"),
+    refreshToken: text("refresh_token"),
+    idToken: text("id_token"),
+    accessTokenExpiresAt: instant("access_token_expires_at"),
+    refreshTokenExpiresAt: instant("refresh_token_expires_at"),
+    scope: text("scope"),
+    createdAt: created(),
+    updatedAt: updated(),
+  },
+  (t): PgTableExtraConfigValue[] => [
+    index("auth_accounts_user_id_idx").on(t.userId),
+    uniqueIndex("auth_accounts_provider_account_key").on(t.providerId, t.accountId),
+  ],
+);
+
+/** Short-lived codes: email verification and password reset, once those are turned on. */
+export const authVerifications = pgTable(
+  "auth_verifications",
+  {
+    id: id(),
+    identifier: text("identifier").notNull(),
+    value: text("value").notNull(),
+    expiresAt: instant("expires_at").notNull(),
+    createdAt: created(),
+    updatedAt: updated(),
+  },
+  (t): PgTableExtraConfigValue[] => [index("auth_verifications_identifier_idx").on(t.identifier)],
 );
 
 /* ───────────── Categories ───────────── */
@@ -514,6 +589,8 @@ export const commitments = pgTable(
     autopay: boolean("autopay").notNull(),
     categoryId: ref("category_id").notNull(),
     ...linkColumns(),
+    /** The first due date. The server schedules bills from it; without it, bills are recorded directly. */
+    startsOn: calendarDate("starts_on"),
     position: position(),
     ...timestamps(),
   },

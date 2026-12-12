@@ -2,17 +2,21 @@
 
 import Link from "next/link";
 import { useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
-import { ArrowDownLeft, ArrowUpRight, CalendarDays, ChevronDown, ChevronRight, CreditCard, Gift, ReceiptText, Repeat2 } from "lucide-react";
-import { AS_OF, CARDS, CARD_REWARDS, DATA_START_DATE, OCCURRENCES, accountLedger, cardStatus, entityHref, getCategory, ledgerAccountShort, type LedgerRow } from "@myfinancespace/core/data";
+import { ArrowDownLeft, ArrowUpRight, CalendarDays, ChevronDown, ChevronRight, CreditCard, Gift, Pencil, ReceiptText, Repeat2 } from "lucide-react";
 import { addDays, formatDate, relativeDays } from "@myfinancespace/core/format";
 import type { ISODate, Occurrence } from "@myfinancespace/core/types";
 import { usePayOccurrence } from "@/components/workspace/actions";
-import { useLedger, usePrefs, useUI } from "@/components/workspace/state";
+import { editRecord, useLedger, usePrefs, useUI } from "@/components/workspace/state";
+import { AddButton } from "@/components/records/AddButton";
 import { Money, Pct } from "@/components/ui/money";
 import { EmptyState, InspectButton, OccurrenceTag, Progress, Tag } from "@/components/ui/primitives";
 import { cx } from "@/components/ui/cx";
+import { type CardStatus, type LedgerRow, entityHref } from "@myfinancespace/core/workspace";
+import { statementStatus } from "@myfinancespace/core/occurrences";
+import { useAccount, useWorkspace } from "@/components/workspace/data";
+import { EmptyPage } from "@/components/ui/EmptyPage";
+import { MissingRecord } from "@/components/ui/MissingRecord";
 
-type CardStatus = ReturnType<typeof cardStatus>;
 type CardStatement = CardStatus["statements"][number];
 type ActivityFilter = "cycle" | "payments" | "all" | "statement";
 
@@ -38,23 +42,19 @@ function SectionTitle({ id, icon: Icon, children }: { id: string; icon: typeof C
   );
 }
 
-function statementStatus(statement: CardStatement) {
-  if (statement.remaining === 0) return "paid";
-  if (statement.due < AS_OF) return "overdue";
-  return "due";
-}
-
 function StatementStatus({ statement }: { statement: CardStatement }) {
-  if (statement.remaining > 0 && statement.minimumRemaining === 0 && statement.due >= AS_OF) {
+  const ws = useWorkspace();
+  if (statement.remaining > 0 && statement.minimumRemaining === 0 && statement.due >= ws.today) {
     return <Tag tone="pen">Minimum met</Tag>;
   }
-  if (statement.remaining > 0 && statement.payments.length > 0 && statement.due >= AS_OF) {
+  if (statement.remaining > 0 && statement.payments.length > 0 && statement.due >= ws.today) {
     return <Tag tone="amber">Part paid</Tag>;
   }
-  return <OccurrenceTag status={statementStatus(statement)} paidOn={statement.paidOn} />;
+  return <OccurrenceTag status={statementStatus(statement, ws.today)} paidOn={statement.paidOn} />;
 }
 
 function StatementPayment({ statement, occurrence, accountId, onRecorded }: { statement: CardStatement; occurrence: Occurrence; accountId: string; onRecorded: () => void }) {
+  const ws = useWorkspace();
   const pay = usePayOccurrence();
   const [mode, setMode] = useState("full");
   const [custom, setCustom] = useState("");
@@ -91,20 +91,21 @@ function StatementPayment({ statement, occurrence, accountId, onRecorded }: { st
         )}
         <button type="submit" className="btn btn-primary max-sm:min-h-10" disabled={!Number.isFinite(amount) || amount <= 0}>Record <CardAmount value={Number.isFinite(amount) ? amount : 0} /></button>
       </div>
-      <p className="mt-2 text-xs text-ink-3">Only record payments you’ve already made. The demo records this from {ledgerAccountShort(accountId)} on {formatDate(AS_OF, "d MMM")}.</p>
+      <p className="mt-2 text-xs text-ink-3">Only record payments you’ve already made. It is recorded from {ws.ledgerAccountShort(accountId)} on {formatDate(ws.today, "d MMM")}.</p>
       {error && <p role="alert" className="mt-1 text-xs text-red">Enter an amount between ₹0.01 and <CardAmount value={statement.remaining} />.</p>}
     </form>
   );
 }
 
 function PaymentSummary({ status, onViewStatement }: { status: CardStatus; onViewStatement: (statement: CardStatement) => void }) {
+  const ws = useWorkspace();
   const { commitment, lastStatement, statements } = status;
   const statement = statements.find((item) => item.remaining > 0) ?? lastStatement;
-  const occurrence = statement && OCCURRENCES.find((o) => o.commitmentId === commitment?.id && o.date === statement.due);
+  const occurrence = statement && ws.occurrences.find((o) => o.commitmentId === commitment?.id && o.date === statement.due);
   const [open, setOpen] = useState(false);
   const summary = useRef<HTMLElement>(null);
   const due = !!statement?.remaining;
-  const days = statement && relativeDays(statement.due, AS_OF);
+  const days = statement && relativeDays(statement.due, ws.today);
   const showPayment = due && open && occurrence && commitment;
 
   return (
@@ -149,7 +150,7 @@ function PaymentSummary({ status, onViewStatement }: { status: CardStatus; onVie
                 {commitment && (
                   <> <span className="text-ink-3">·</span>{" "}
                     <InspectButton className="text-pen" target={{ kind: "account", id: commitment.payFromId }}>
-                      {ledgerAccountShort(commitment.payFromId)}
+                      {ws.ledgerAccountShort(commitment.payFromId)}
                     </InspectButton>
                   </>
                 )}
@@ -201,8 +202,9 @@ function CreditSummary({ status }: { status: CardStatus }) {
 }
 
 function CardRewards({ status }: { status: CardStatus }) {
+  const ws = useWorkspace();
   const { prefs } = usePrefs();
-  const rewards = CARD_REWARDS[status.card.id];
+  const rewards = ws.cardRewards[status.card.id];
   const points = new Intl.NumberFormat(prefs.numberSystem === "indian" ? "en-IN" : "en-US");
   const pointsBalance = rewards?.kind === "points" ? points.format(status.card.rewardPoints) : "";
 
@@ -274,6 +276,7 @@ function Activity({
   cycleStart?: ISODate;
   onFilter: (filter: ActivityFilter) => void;
 }) {
+  const ws = useWorkspace();
   const { inspect, inspector } = useUI();
   const [showAll, setShowAll] = useState(false);
   const displayed = rows.filter(({ txn, amount }) => {
@@ -306,8 +309,8 @@ function Activity({
           filter === "cycle" && cycleStart ? `Since ${formatDate(cycleStart, "d MMM")}` :
             filter === "payments" ? "Credits from your paying accounts" : "Purchases, refunds and payments"}
       </p>
-      {filter === "statement" && statement?.periodStart === DATA_START_DATE && (
-        <p className="mt-1 px-4 text-xs text-ink-3 md:px-6">The first statement also includes a balance carried in from before the demo ledger.</p>
+      {filter === "statement" && statement?.periodStart === ws.ledgerStart && (
+        <p className="mt-1 px-4 text-xs text-ink-3 md:px-6">The first statement also includes a balance carried in from before your ledger starts.</p>
       )}
       {visible.length ? (
         <ul className="mt-2 border-y border-rule">
@@ -319,7 +322,7 @@ function Activity({
                 <span className="min-w-0">
                   <span className="block truncate text-sm font-medium text-ink">{txn.description}</span>
                   <span className="block truncate text-xs text-ink-3">
-                    {txn.type === "card_payment" || txn.type === "transfer" ? (amount > 0 ? `From ${ledgerAccountShort(txn.accountId)}` : "Transfer") : getCategory(txn.categoryId).name}
+                    {txn.type === "card_payment" || txn.type === "transfer" ? (amount > 0 ? `From ${ws.ledgerAccountShort(txn.accountId)}` : "Transfer") : ws.getCategory(txn.categoryId).name}
                     {txn.status === "pending" ? " · Pending" : ""}
                   </span>
                 </span>
@@ -399,7 +402,9 @@ function StatementHistory({ statements, active, onView }: { statements: CardStat
 }
 
 function CardWorkspace({ status }: { status: CardStatus }) {
+  const ws = useWorkspace();
   const { txns } = useLedger();
+  const { inspect } = useUI();
   const [filter, setFilter] = useState<ActivityFilter>("cycle");
   const [statementDate, setStatementDate] = useState<ISODate>();
   const activity = useRef<HTMLDivElement>(null);
@@ -419,7 +424,10 @@ function CardWorkspace({ status }: { status: CardStatus }) {
           <h2 className="text-xl font-semibold tracking-tight text-ink">{card.name}</h2>
           <p className="text-sm text-ink-3">{card.institution} <span aria-hidden>·</span> {card.network} <span aria-hidden>·</span> ending in <span className="num">{card.mask}</span></p>
         </div>
-        <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-sm font-medium text-pen">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm font-medium text-pen">
+          <button type="button" className="btn btn-sm min-h-11 sm:min-h-0" onClick={() => inspect(editRecord("cards", card.id))}>
+            <Pencil size={13} aria-hidden /> Edit card
+          </button>
           <a href="#card-rewards" className="inline-flex items-center gap-1 hover:underline">Rewards <ChevronDown size={14} aria-hidden /></a>
           <a href="#card-statements" className="inline-flex items-center gap-1 hover:underline">Statement history <ChevronDown size={14} aria-hidden /></a>
         </div>
@@ -430,7 +438,7 @@ function CardWorkspace({ status }: { status: CardStatus }) {
       </div>
       <div className="grid gap-px bg-rule @3xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <div className="min-w-0 scroll-mt-14 bg-paper" tabIndex={-1} ref={activity} aria-label="Card activity">
-          <Activity key={filter === "statement" ? statementDate : card.id} cardId={card.id} rows={accountLedger(card.id, txns)} filter={filter} statement={statement}
+          <Activity key={filter === "statement" ? statementDate : card.id} cardId={card.id} rows={ws.accountLedger(card.id, txns)} filter={filter} statement={statement}
             cycleStart={lastStatement ? addDays(lastStatement.date, 1) : undefined} onFilter={setFilter} />
         </div>
         <CardRewards status={status} />
@@ -443,15 +451,37 @@ function CardWorkspace({ status }: { status: CardStatus }) {
 }
 
 export function CreditCardsView({ id }: { id?: string }) {
+  const ws = useWorkspace();
+  if (!ws.cards.length) {
+    return (
+      <EmptyPage
+        title="Credit cards"
+        icon={CreditCard}
+        heading="No credit cards yet"
+        body="Cards appear here with what you owe, the latest statement, the due date and rewards."
+        action={<AddButton collection="cards" label="Add a credit card" primary />}
+      />
+    );
+  }
+  if (id && !ws.getCard(id)) return <MissingRecord what="card" />;
+  return <CreditCardsBody id={id} />;
+}
+
+function CreditCardsBody({ id }: { id?: string }) {
+  const ws = useWorkspace();
+  const { profile } = useAccount();
   const { txns } = useLedger();
-  const cards = CARDS.map((card) => cardStatus(card.id, txns));
+  const cards = ws.cards.map((card) => ws.cardStatus(card.id, txns));
   const selected = cards.find(({ card }) => card.id === id) ?? cards[0];
 
   return (
     <div className="@container">
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-4 pb-3 md:px-6 md:pt-5">
         <h1 className="text-xl font-[650] tracking-tight text-ink">Credit cards</h1>
-        <span className="text-xs text-ink-3">Demonstration data <span aria-hidden>·</span> as of {formatDate(AS_OF)}</span>
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="text-xs text-ink-3">{profile.isDemo ? <>Demonstration data <span aria-hidden>·</span> </> : null}as of {formatDate(ws.today)}</span>
+          <AddButton collection="cards" label="Add card" small />
+        </div>
       </div>
       <nav className="border-y border-rule" aria-label="Your credit cards">
         <ul className="flex flex-wrap gap-x-1 px-2 md:px-4">
@@ -471,7 +501,7 @@ export function CreditCardsView({ id }: { id?: string }) {
                     </span>
                     {lastStatement && (lastStatement.remaining > 0 ?
                       <span className="text-xs font-semibold whitespace-nowrap text-red">
-                        {statementStatus(lastStatement) === "overdue" ? "Overdue" : `Due ${formatDate(lastStatement.due, "d MMM")}`}
+                        {statementStatus(lastStatement, ws.today) === "overdue" ? "Overdue" : `Due ${formatDate(lastStatement.due, "d MMM")}`}
                       </span> :
                       <OccurrenceTag status="paid" />)}
                   </span>

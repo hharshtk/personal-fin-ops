@@ -100,6 +100,8 @@ export interface Holding {
   price?: number; // latest NAV / price (as-of)
   invested: number;
   current: number;
+  /** The day `current`, `price` and `dayChangePct` are as of. */
+  valuedOn?: ISODate;
   dayChangePct?: number;
   xirr?: number; // predetermined, % p.a.
   sipId?: string;
@@ -311,6 +313,12 @@ export interface Commitment {
   autopay: boolean;
   categoryId: string;
   link?: EntityRef;
+  /**
+   * The first due date. The server schedules the bills from it, every
+   * `cadence` on `day`. Card bills come from statements instead, and
+   * commitments without it have their bills recorded directly.
+   */
+  startsOn?: ISODate;
 }
 
 export type OccurrenceStatus = "paid" | "due" | "overdue" | "scheduled";
@@ -345,6 +353,41 @@ export interface MonthFlow {
   emis: number;
   invested: number;
 }
+
+/* ── Card statements and rewards ── */
+
+/** A card statement as the issuer reported it. What is still owed comes from the payments against its bill. */
+export interface Statement {
+  /** Stored statements have one; the fixtures' don't. */
+  id?: string;
+  cardId: string;
+  periodStart: ISODate;
+  date: ISODate;
+  due: ISODate;
+  amount: number;
+  minimumDue?: number;
+}
+
+interface RewardsProgram {
+  issuerUrl: string;
+  benefits: { title: string; detail: string }[];
+}
+
+/** The issuer's latest rewards figures for a card, and its public terms. */
+export type CardRewards = RewardsProgram &
+  (
+    | {
+        kind: "points";
+        earnedLastStatement: number;
+        expiry: { points: number; date: ISODate };
+        quarter: { eligibleSpend: number; target: number; voucher: number; endsOn: ISODate };
+      }
+    | {
+        kind: "cashback";
+        lastCredit: { amount: number; date: ISODate };
+        creditedThisFY: number;
+      }
+  );
 
 /* ── Cross-module references ── */
 

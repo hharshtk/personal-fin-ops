@@ -126,6 +126,17 @@ export function toUTC(iso: ISODate): number {
   return Date.UTC(y, m - 1, d);
 }
 
+/**
+ * The calendar date at `instant` in `timeZone`, such as "Asia/Kolkata": the
+ * user's "today" (CONSTITUTION.md, Article 6). The caller passes the instant,
+ * because the core never reads the clock.
+ */
+export function dateIn(timeZone: string, instant: number): ISODate {
+  const fields = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(instant);
+  const field = (type: "year" | "month" | "day") => fields.find((f) => f.type === type)?.value ?? "";
+  return `${field("year")}-${field("month")}-${field("day")}`;
+}
+
 export function fromUTC(ms: number): ISODate {
   const dt = new Date(ms);
   const y = dt.getUTCFullYear();

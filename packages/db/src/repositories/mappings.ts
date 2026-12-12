@@ -6,15 +6,13 @@
  */
 import { asc, desc, eq, ne } from "drizzle-orm";
 import type { CARD_REWARDS } from "@myfinancespace/core/data/card-rewards";
+import type { CashAccountRecord, CreditCardRecord, HoldingRecord } from "@myfinancespace/core/records";
 import type { Statement } from "@myfinancespace/core/data/ledger";
 import type {
-  CashAccount,
   CashAccountKind,
   Category,
   Commitment,
-  CreditCard,
   CurrencyCode,
-  Holding,
   ISODate,
   Loan,
   NetWorthSnapshot,
@@ -58,12 +56,8 @@ import { byPosition, type RecordMapping } from "./records";
 
 /* ───────────── Record types ───────────── */
 
-/** A bank, cash or deposit account as stored: its opening balance, not the computed `balance`. */
-export type CashAccountRecord = Omit<CashAccount, "balance"> & { openingBalance: number; openingBalanceOn: ISODate };
-/** A credit card with its opening balance, negative while money is owed. */
-export type CreditCardRecord = CreditCard & { openingBalance: number; openingBalanceOn: ISODate };
-/** A holding with the date of its valuation. `sipId` comes from the SIP that points at it. */
-export type HoldingRecord = Omit<Holding, "sipId"> & { valuedOn: ISODate };
+// The stored shapes of accounts, cards and holdings are the API's contract, so they live in the core.
+export type { CashAccountRecord, CreditCardRecord, HoldingRecord } from "@myfinancespace/core/records";
 export type StatementRecord = Statement & { id: string };
 export interface OccurrenceRecord {
   id: string;
@@ -426,6 +420,7 @@ export const commitmentMapping: RecordMapping<typeof commitments, Commitment> = 
     autopay: c.autopay,
     categoryId: c.categoryId,
     ...linkToRow(c.link),
+    startsOn: nul(c.startsOn),
   }),
   fromRow: (r) =>
     compact({
@@ -440,6 +435,7 @@ export const commitmentMapping: RecordMapping<typeof commitments, Commitment> = 
       autopay: r.autopay,
       categoryId: r.categoryId,
       link: linkFromRow(r),
+      startsOn: opt(r.startsOn),
     }),
 };
 

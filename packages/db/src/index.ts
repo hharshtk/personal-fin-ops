@@ -4,6 +4,7 @@
  * `/api/v1` (Article 4).
  */
 export { connect, type Connection, type Database } from "./client";
+export { DEMO_EMAIL } from "./demo";
 export { StorageError, type StorageErrorCode } from "./errors";
 export { newId } from "./ids";
 export { createRepositories, inTransaction, type Repositories } from "./repositories";

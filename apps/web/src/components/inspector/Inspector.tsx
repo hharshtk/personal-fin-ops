@@ -4,6 +4,9 @@ import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from "rea
 import { usePathname } from "next/navigation";
 import { ArrowLeft, X } from "lucide-react";
 import { useUI } from "@/components/workspace/state";
+import { RECORD_NOUNS } from "@myfinancespace/core/records";
+import { RecordForm } from "@/components/records/RecordForm";
+import { formSpec } from "@/components/records/specs";
 import { cx } from "@/components/ui/cx";
 import {
   AccountInspector,
@@ -116,6 +119,10 @@ export function Inspector({ modal }: { modal: boolean }) {
   }
 
   if (!inspector) return null;
+  const label =
+    inspector.kind === "record-form"
+      ? `${inspector.recordId ? "Edit" : "New"} ${RECORD_NOUNS[inspector.collection]}`
+      : (KIND_LABEL[inspector.kind] ?? "Details");
 
   let body: React.ReactNode;
   switch (inspector.kind) {
@@ -152,6 +159,14 @@ export function Inspector({ modal }: { modal: boolean }) {
     case "new-transaction":
       body = <TransactionForm key={`new-${JSON.stringify(inspector.preset ?? {})}`} preset={inspector.preset} />;
       break;
+    case "record-form":
+      body =
+        inspector.collection === "transactions" ? (
+          inspector.recordId ? <TransactionForm key={`edit-${inspector.recordId}`} editId={inspector.recordId} /> : <TransactionForm key="new" />
+        ) : (
+          <RecordForm key={`${inspector.collection}:${inspector.id}`} spec={formSpec(inspector.collection)} recordId={inspector.recordId} preset={inspector.preset} />
+        );
+      break;
     case "edit-transaction":
       body = <TransactionForm key={`edit-${inspector.id}`} editId={inspector.id} />;
       break;
@@ -185,7 +200,7 @@ export function Inspector({ modal }: { modal: boolean }) {
       <aside
         ref={panelRef}
         tabIndex={-1}
-        aria-label={KIND_LABEL[inspector.kind] ?? "Details"}
+        aria-label={label}
         role={modal ? "dialog" : undefined}
         aria-modal={modal || undefined}
         onKeyDown={containEquityFocus}
@@ -200,7 +215,7 @@ export function Inspector({ modal }: { modal: boolean }) {
               <ArrowLeft size={16} aria-hidden />
             </button>
           )}
-          <span className="flex-1 truncate px-2 text-xs font-semibold text-ink-3">{KIND_LABEL[inspector.kind] ?? "Details"}</span>
+          <span className="flex-1 truncate px-2 text-xs font-semibold text-ink-3">{label}</span>
           <span className="kbd mr-1 hidden xl:inline-flex" aria-hidden>
             Esc
           </span>

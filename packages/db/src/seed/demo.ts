@@ -27,14 +27,18 @@ import {
   netWorthHistory,
 } from "@myfinancespace/core/data";
 import { CARD_OPENING } from "@myfinancespace/core/data/core";
+import { hashPassword } from "better-auth/crypto";
 import type { EntityRef, EquityActivity, EquityPlan, NetWorthSnapshot } from "@myfinancespace/core/types";
+import type { Database } from "../client";
 import { newId } from "../ids";
 import type { Repositories } from "../repositories";
+import { authAccounts } from "../schema";
 import type { OccurrenceRecord } from "../repositories/mappings";
 import { FixtureIds, namespaceOf } from "./fixture-ids";
 
-/** A reserved address (RFC 2606), so the demo user can never be a real person. */
-export const DEMO_EMAIL = "demo@example.com";
+import { DEMO_EMAIL, DEMO_PASSWORD } from "../demo";
+
+export { DEMO_EMAIL, DEMO_PASSWORD };
 
 /** The commitment that pays a card's bills. */
 export const cardCommitmentOf = (cardId: string) => COMMITMENTS.find((c) => c.kind === "card" && c.link?.id === cardId)!;
@@ -65,7 +69,7 @@ export function netWorthPast(): NetWorthSnapshot[] {
  * Replaces any previous demo user and seeds a new one. Run it inside
  * `inTransaction`, so a failure leaves nothing half-written.
  */
-export async function seedDemoWorkspace(r: Repositories): Promise<{ userId: string; ids: FixtureIds }> {
+export async function seedDemoWorkspace(r: Repositories, db: Database): Promise<{ userId: string; ids: FixtureIds }> {
   const ids = new FixtureIds();
   const ref = <R extends EntityRef>(link: R): R => ({ ...link, id: ids.get(namespaceOf(link.kind), link.id) });
 
@@ -84,6 +88,14 @@ export async function seedDemoWorkspace(r: Repositories): Promise<{ userId: stri
     },
     { fyStartMonth: PROFILE.fyStartMonth === 1 ? 1 : 4 },
   );
+  // Signs in like any account: Better Auth's email-and-password row, with its own hash of the password.
+  await db.insert(authAccounts).values({
+    id: newId(),
+    userId,
+    providerId: "credential",
+    accountId: userId,
+    password: await hashPassword(DEMO_PASSWORD),
+  });
 
   await r.categories.createMany(
     userId,

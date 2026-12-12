@@ -26,7 +26,8 @@ export function Money({ value, compact = false, sign, decimals, tone = "none", c
 }
 
 /** A change in value. The sign and arrow carry the direction, so it never depends on colour alone. */
-export function Delta({ value, pct, since }: { value: number; pct: number; since: string }) {
+/** A change in value. Without `since` (no earlier month on record), it shows no comparison month. */
+export function Delta({ value, pct, since }: { value: number; pct: number; since?: string }) {
   const palette = usePalette();
   const color = value > 0 ? "green" : value < 0 ? "red" : "ink3";
   return (
@@ -41,9 +42,11 @@ export function Delta({ value, pct, since }: { value: number; pct: number; since
       <AppText size="base" color={color} weight="600" tabular>
         {formatMoney(value, { compact: true, sign: "always" })} ({formatPct(pct, { sign: true })})
       </AppText>
-      <AppText size="base" color="ink3">
-        since {since}
-      </AppText>
+      {since && (
+        <AppText size="base" color="ink3">
+          since {since}
+        </AppText>
+      )}
     </View>
   );
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { CheckCircle2, ChevronDown, CircleAlert, MessageCircle, X } from "lucide-react";
 import { Sidebar } from "./Sidebar";
@@ -11,7 +11,9 @@ import { ALL_NAV } from "./nav";
 import { useRail, useTheme } from "./theme";
 import { Inspector } from "@/components/inspector/Inspector";
 import { useUI, WorkspaceProvider } from "@/components/workspace/state";
+import { WorkspaceDataProvider } from "@/components/workspace/data";
 import { cx } from "@/components/ui/cx";
+import { authClient } from "@/components/auth/client";
 
 const CHAT_PANEL_ID = "workspace-chat";
 const ChatPanel = dynamic(() => import("@/components/chat/ChatPanel").then((module) => module.ChatPanel), { ssr: false });
@@ -237,10 +239,33 @@ function Frame({ children }: { children: ReactNode }) {
   );
 }
 
+/** Screens shown before signing in, without the workspace around them. */
+const SIGN_IN_PATHS = new Set(["/sign-in", "/sign-up"]);
+
+/**
+ * Sends the user back to sign-in when the server says the session is gone.
+ * `proxy.ts` only checks that a cookie exists; this catches one that has
+ * expired or been signed out on another device.
+ */
+function SessionGuard() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const { data, isPending, error } = authClient.useSession();
+  useEffect(() => {
+    if (!isPending && !data && !error) router.replace(pathname === "/" ? "/sign-in" : `/sign-in?next=${encodeURIComponent(pathname)}`);
+  }, [data, isPending, error, pathname, router]);
+  return null;
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  if (SIGN_IN_PATHS.has(pathname)) return <>{children}</>;
   return (
-    <WorkspaceProvider>
-      <Frame>{children}</Frame>
-    </WorkspaceProvider>
+    <WorkspaceDataProvider>
+      <WorkspaceProvider>
+        <SessionGuard />
+        <Frame>{children}</Frame>
+      </WorkspaceProvider>
+    </WorkspaceDataProvider>
   );
 }

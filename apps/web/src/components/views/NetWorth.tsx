@@ -3,29 +3,19 @@
 import { Fragment, useState } from "react";
 import { BarChart3, ChevronDown, ChevronRight, Table2 } from "lucide-react";
 import type { EntityRef } from "@myfinancespace/core/types";
-import {
-  AS_OF,
-  AS_OF_MONTH,
-  ASSETS,
-  CARDS,
-  CASH_ACCOUNTS,
-  HOLDINGS,
-  LOANS,
-  accountBalance,
-  cardStatus,
-  ledgerAccountName,
-  loanStatus,
-  netWorthHistory,
-  netWorthNow,
-} from "@myfinancespace/core/data";
 import { formatDate, formatMonth, monthSpanLabel } from "@myfinancespace/core/format";
 import { useLedger, useUI } from "@/components/workspace/state";
+import { AddButton } from "@/components/records/AddButton";
 import { Delta, Money, Pct } from "@/components/ui/money";
 import { Metric, MetricStrip, PageHeader, Section, Tag } from "@/components/ui/primitives";
 import { TrendChart } from "@/components/charts/TrendChart";
 import { Columns } from "@/components/charts/Columns";
 import { SegmentBar } from "@/components/charts/SegmentBar";
 import { TableWrap } from "@/components/ui/table";
+import { useWorkspace } from "@/components/workspace/data";
+import { EmptyPage } from "@/components/ui/EmptyPage";
+import { Scale } from "lucide-react";
+import { percentChange, shareOf } from "@myfinancespace/core/workspace";
 
 type Liquidity = "Available now" | "Days to sell" | "Locked" | "Illiquid";
 interface Line {
@@ -39,14 +29,39 @@ interface Line {
 }
 
 export function NetWorthView() {
+  const ws = useWorkspace();
+  if (ws.isEmpty) {
+    return (
+      <EmptyPage
+        title="Net worth"
+        icon={Scale}
+        heading="Nothing to add up yet"
+        body="Net worth is what your accounts, investments and property are worth, less what you owe on loans and cards. It appears once those are in your workspace."
+        action={
+          <>
+            <AddButton collection="accounts" label="Add an account" primary />
+            <AddButton collection="holdings" label="Add an investment" />
+            <AddButton collection="assets" label="Add property, vehicle or gold" />
+            <AddButton collection="loans" label="Add a loan" />
+          </>
+        }
+      />
+    );
+  }
+  return <NetWorthViewBody />;
+}
+
+function NetWorthViewBody() {
+  const ws = useWorkspace();
   const { txns } = useLedger();
   const { inspect } = useUI();
   const [open, setOpen] = useState<Set<string>>(() => new Set(["investments"]));
   const [asTable, setAsTable] = useState(false);
-  const nw = netWorthNow(txns);
-  const hist = netWorthHistory(txns);
-  const prev = hist[hist.length - 2];
-  const yearAgo = hist[hist.length - 13];
+  const nw = ws.netWorthNow(txns);
+  const hist = ws.netWorthHistory(txns);
+  // Last month-end, and a year back. With less history, the earliest month on record.
+  const prev = hist[hist.length - 2] ?? hist[hist.length - 1];
+  const yearAgo = hist[hist.length - 13] ?? hist[0];
   const toggle = (k: string) =>
     setOpen((s) => {
       const n = new Set(s);
@@ -61,14 +76,14 @@ export function NetWorthView() {
       label: "Bank balances & cash",
       value: nw.liquid,
       liquidity: "Available now",
-      items: CASH_ACCOUNTS.filter((a) => a.liquid).map((a) => ({ ref: { kind: "account", id: a.id }, label: ledgerAccountName(a.id), value: accountBalance(a.id, txns) })),
+      items: ws.cashAccounts.filter((a) => a.liquid).map((a) => ({ ref: { kind: "account", id: a.id }, label: ws.ledgerAccountName(a.id), value: ws.accountBalance(a.id, txns) })),
     },
     {
       key: "deposits",
       label: "Fixed & recurring deposits",
       value: nw.deposits,
       liquidity: "Days to sell",
-      items: CASH_ACCOUNTS.filter((a) => !a.liquid).map((a) => ({ ref: { kind: "account", id: a.id }, label: ledgerAccountName(a.id), value: a.balance })),
+      items: ws.cashAccounts.filter((a) => !a.liquid).map((a) => ({ ref: { kind: "account", id: a.id }, label: ws.ledgerAccountName(a.id), value: a.balance })),
     },
     {
       key: "investments",
@@ -76,7 +91,7 @@ export function NetWorthView() {
       value: nw.investments,
       prev: prev.investments,
       liquidity: "Days to sell",
-      items: HOLDINGS.filter((h) => h.assetClass !== "retirement")
+      items: ws.holdings.filter((h) => h.assetClass !== "retirement")
         .sort((a, b) => b.current - a.current)
         .map((h) => ({ ref: { kind: "holding", id: h.id }, label: h.name, value: h.current })),
     },
@@ -86,7 +101,7 @@ export function NetWorthView() {
       value: nw.retirement,
       prev: prev.retirement,
       liquidity: "Locked",
-      items: HOLDINGS.filter((h) => h.assetClass === "retirement").map((h) => ({ ref: { kind: "holding", id: h.id }, label: `${h.name} · ${h.platform}`, value: h.current })),
+      items: ws.holdings.filter((h) => h.assetClass === "retirement").map((h) => ({ ref: { kind: "holding", id: h.id }, label: `${h.name} · ${h.platform}`, value: h.current })),
     },
     {
       key: "realEstate",
@@ -94,7 +109,7 @@ export function NetWorthView() {
       value: nw.realEstate,
       prev: prev.realEstate,
       liquidity: "Illiquid",
-      items: ASSETS.filter((a) => a.kind === "real_estate").map((a) => ({ ref: { kind: "asset", id: a.id }, label: a.name, value: a.currentValue })),
+      items: ws.assets.filter((a) => a.kind === "real_estate").map((a) => ({ ref: { kind: "asset", id: a.id }, label: a.name, value: a.currentValue })),
     },
     {
       key: "vehicles",
@@ -102,7 +117,7 @@ export function NetWorthView() {
       value: nw.vehicles,
       prev: prev.vehicles,
       liquidity: "Illiquid",
-      items: ASSETS.filter((a) => a.kind === "vehicle").map((a) => ({ ref: { kind: "asset", id: a.id }, label: a.name, value: a.currentValue })),
+      items: ws.assets.filter((a) => a.kind === "vehicle").map((a) => ({ ref: { kind: "asset", id: a.id }, label: a.name, value: a.currentValue })),
     },
     {
       key: "gold",
@@ -110,7 +125,7 @@ export function NetWorthView() {
       value: nw.gold,
       prev: prev.gold,
       liquidity: "Illiquid",
-      items: ASSETS.filter((a) => a.kind === "gold").map((a) => ({ ref: { kind: "asset", id: a.id }, label: a.name, value: a.currentValue })),
+      items: ws.assets.filter((a) => a.kind === "gold").map((a) => ({ ref: { kind: "asset", id: a.id }, label: a.name, value: a.currentValue })),
     },
   ];
   const liabilities: Line[] = [
@@ -118,13 +133,13 @@ export function NetWorthView() {
       key: "loans",
       label: "Loans",
       value: nw.loans,
-      items: LOANS.map((l) => ({ ref: { kind: "loan", id: l.id }, label: `${l.name} · ${l.lender}`, value: loanStatus(l.id).outstanding })),
+      items: ws.loans.map((l) => ({ ref: { kind: "loan", id: l.id }, label: `${l.name} · ${l.lender}`, value: ws.loanStatus(l.id).outstanding })),
     },
     {
       key: "cards",
       label: "Credit cards",
       value: nw.cards,
-      items: CARDS.map((c) => ({ ref: { kind: "card", id: c.id }, label: ledgerAccountName(c.id), value: cardStatus(c.id, txns).outstanding })),
+      items: ws.cards.map((c) => ({ ref: { kind: "card", id: c.id }, label: ws.ledgerAccountName(c.id), value: ws.cardStatus(c.id, txns).outstanding })),
     },
   ];
 
@@ -153,7 +168,7 @@ export function NetWorthView() {
               {l.liquidity && <Tag tone={l.liquidity === "Available now" ? "green" : l.liquidity === "Illiquid" ? "neutral" : l.liquidity === "Locked" ? "neutral" : "pen"}>{l.liquidity}</Tag>}
             </td>
             <td className="r num text-ink-3">
-              <Pct value={(l.value / total) * 100} />
+              <Pct value={shareOf(l.value, total)} />
             </td>
             <td className="r num hidden md:table-cell">
               {l.prev !== undefined ? <Delta value={l.value - l.prev} compact invert={kind === "liability"} className="justify-end text-xs" /> : <span className="text-xs text-ink-3">—</span>}
@@ -170,7 +185,7 @@ export function NetWorthView() {
                 </td>
                 <td className="hidden sm:table-cell" />
                 <td className="r num text-xs text-ink-3">
-                  <Pct value={(it.value / total) * 100} />
+                  <Pct value={shareOf(it.value, total)} />
                 </td>
                 <td className="hidden md:table-cell" />
                 <td className="r num text-ink-2">
@@ -184,23 +199,31 @@ export function NetWorthView() {
 
   return (
     <div>
-      <PageHeader title="Net worth" meta={`What you own minus what you owe · as of ${formatDate(AS_OF)}`} />
+      <PageHeader
+        title="Net worth"
+        meta={`What you own minus what you owe · as of ${formatDate(ws.today)}`}
+        actions={<AddButton collection="assets" label="Add property, vehicle or gold" primary />}
+      />
       <MetricStrip className="mt-4">
-        <Metric label="Net worth" value={<Money value={nw.netWorth} compact="pref" />} sub={<Delta value={nw.netWorth - prev.netWorth} pct={((nw.netWorth - prev.netWorth) / prev.netWorth) * 100} />} size="lg" />
-        <Metric label="Total assets" value={<Money value={nw.assets} compact="pref" />} sub={`${CASH_ACCOUNTS.length + HOLDINGS.length + ASSETS.length} items`} />
-        <Metric label="Total liabilities" value={<Money value={nw.liabilities} compact="pref" />} sub={`${LOANS.length} loans, ${CARDS.length} cards`} href="/liabilities" />
-        <Metric label="Change in 12 months" value={<Money value={nw.netWorth - yearAgo.netWorth} compact="pref" sign="always" tone="gain" />} sub={<Pct value={((nw.netWorth - yearAgo.netWorth) / yearAgo.netWorth) * 100} sign />} />
+        <Metric label="Net worth" value={<Money value={nw.netWorth} compact="pref" />} sub={<Delta value={nw.netWorth - prev.netWorth} pct={percentChange(nw.netWorth, prev.netWorth)} />} size="lg" />
+        <Metric label="Total assets" value={<Money value={nw.assets} compact="pref" />} sub={`${ws.cashAccounts.length + ws.holdings.length + ws.assets.length} items`} />
+        <Metric label="Total liabilities" value={<Money value={nw.liabilities} compact="pref" />} sub={`${ws.loans.length} loans, ${ws.cards.length} cards`} href="/liabilities" />
+        <Metric
+          label={hist.length > 12 ? "Change in 12 months" : `Change since ${formatMonth(yearAgo.month, "MMM yyyy")}`}
+          value={<Money value={nw.netWorth - yearAgo.netWorth} compact="pref" sign="always" tone="gain" />}
+          sub={<Pct value={percentChange(nw.netWorth, yearAgo.netWorth)} sign />}
+        />
       </MetricStrip>
 
       <div className="grid gap-px border-b border-rule bg-rule lg:grid-cols-12 [&>*]:bg-paper">
-        <Section className="lg:col-span-7" title="Net worth history" meta="month-end, 24 months" bodyClassName="px-4 pb-5 md:px-6">
+        <Section className="lg:col-span-7" title="Net worth history" meta={`month-end, ${hist.length} ${hist.length === 1 ? "month" : "months"}`} bodyClassName="px-4 pb-5 md:px-6">
           <TrendChart
             height={190}
             label="Net worth by month-end"
             xEvery={3}
             points={hist.map((h) => ({
               label: formatMonth(h.month, "MMM yy"),
-              title: formatMonth(h.month, "MMMM yyyy") + (h.month === AS_OF_MONTH ? " (today)" : ""),
+              title: formatMonth(h.month, "MMMM yyyy") + (h.month === ws.month ? " (today)" : ""),
               value: h.netWorth,
             }))}
           />
@@ -290,7 +313,7 @@ export function NetWorthView() {
           </table>
         </TableWrap>
         <p className="px-4 py-3 text-xs text-ink-3 md:px-6">
-          Each item is counted once: gold bonds and the gold ETF sit in investments, jewellery under physical gold; the apartment is counted at its full value and its home loan as a liability.
+          Each item is counted once: gold bonds and gold funds sit in investments, jewellery and coins under physical gold, and property at its full value with any loan on it as a liability.
         </p>
       </Section>
 
@@ -349,7 +372,7 @@ export function NetWorthView() {
               label: i % 3 === (hist.length - 1) % 3 ? formatMonth(h.month, "MMM yy") : "",
               title: formatMonth(h.month, "MMMM yyyy"),
               values: { cash: h.cash, investments: h.investments, realEstate: h.realEstate, gold: h.gold, retirement: h.retirement, vehicles: h.vehicles, liabilities: h.liabilities },
-              highlight: h.month === AS_OF_MONTH,
+              highlight: h.month === ws.month,
             }))}
             series={[
               { key: "cash", label: "Cash", color: "var(--c1)", stack: "a" },

@@ -3,7 +3,7 @@
  * additions, edits and deletions. Every change is a pure function from one
  * session to the next, so each app only holds the result in its own state.
  */
-import type { NewTransaction } from "./payments";
+import type { NewTransaction } from "./transactions";
 import type { Transaction } from "./types";
 
 export interface LedgerSession {

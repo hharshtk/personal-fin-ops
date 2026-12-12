@@ -11,6 +11,7 @@ import type {
   MonthKey,
   Occurrence,
   PaymentMethod,
+  Statement,
   Transaction,
   TxnType,
 } from "../types";
@@ -274,14 +275,7 @@ add("2026-11-06", "Tanishq · 24K gold coin, 3 g (Dhanteras)", -38520, "investme
 
 /* ───────────── Card statements & payments (derived from card spends) ───────────── */
 
-export interface Statement {
-  cardId: string;
-  periodStart: ISODate;
-  date: ISODate;
-  due: ISODate;
-  amount: number;
-  minimumDue?: number;
-}
+export type { Statement } from "../types";
 
 export const STATEMENTS: Statement[] = [];
 

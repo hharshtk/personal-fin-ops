@@ -1,56 +1,21 @@
 /**
- * Everything one user's workspace shows, read in one go and shaped like the
- * fixtures in `@myfinancespace/core/data`. It is the data-access half of G4:
- * the core's calculations can take these values as arguments instead of
- * reading fixtures.
+ * Everything one user's workspace shows, read in one go, in the shape the
+ * core's `createWorkspace` takes (`WorkspaceData`). `/api/v1/workspace`
+ * returns it, and the screens compute every figure from it.
  */
 import type { AccountPreferences } from "@myfinancespace/core/preferences";
-import type {
-  CashAccount,
-  Category,
-  Commitment,
-  CreditCard,
-  EquityMarketInput,
-  EquityPlan,
-  Goal,
-  Holding,
-  ISODate,
-  Loan,
-  NetWorthSnapshot,
-  Occurrence,
-  PhysicalAsset,
-  Policy,
-  Sip,
-  Transaction,
-} from "@myfinancespace/core/types";
+import type { ISODate } from "@myfinancespace/core/types";
+import type { WorkspaceData } from "@myfinancespace/core/workspace";
 import { notFound } from "../errors";
 import type { CardRewards, StatementRecord } from "./mappings";
 import type { RepositorySet } from "./index";
 import type { UserProfile } from "./users";
 
-export interface Workspace {
+export interface Workspace extends WorkspaceData {
   profile: UserProfile;
   preferences: AccountPreferences;
-  categories: Category[];
-  cashAccounts: CashAccount[];
-  cards: CreditCard[];
-  /** What each card owed when its ledger starts (the fixtures' `CARD_OPENING`). */
-  cardOpening: Record<string, number>;
-  loans: Loan[];
-  holdings: Holding[];
-  sips: Sip[];
-  assets: PhysicalAsset[];
-  policies: Policy[];
-  goals: Goal[];
-  commitments: Commitment[];
-  /** Newest first. */
-  transactions: Transaction[];
   statements: StatementRecord[];
-  occurrences: Occurrence[];
-  equityPlans: EquityPlan[];
-  equityMarketInputs: EquityMarketInput[];
   cardRewards: Record<string, CardRewards>;
-  netWorthHistory: NetWorthSnapshot[];
 }
 
 export function workspaceQuery(r: RepositorySet) {
@@ -62,8 +27,8 @@ export function workspaceQuery(r: RepositorySet) {
         preferences,
         categories,
         cashAccounts,
+        cashRecords,
         cardRecords,
-        cardOpening,
         loans,
         holdingRecords,
         sips,
@@ -83,8 +48,8 @@ export function workspaceQuery(r: RepositorySet) {
         r.users.preferences.get(userId),
         r.categories.list(userId),
         r.cashAccounts.listWithBalances(userId),
+        r.cashAccounts.list(userId),
         r.cards.list(userId),
-        r.cards.openingOutstanding(userId),
         r.loans.list(userId),
         r.holdings.list(userId),
         r.sips.list(userId),
@@ -109,9 +74,11 @@ export function workspaceQuery(r: RepositorySet) {
         categories,
         cashAccounts,
         cards: cardRecords.map(({ openingBalance: _balance, openingBalanceOn: _on, ...card }) => card),
-        cardOpening,
+        openingBalances: Object.fromEntries(
+          [...cashRecords, ...cardRecords].map((a) => [a.id, { amount: a.openingBalance, on: a.openingBalanceOn }]),
+        ),
         loans,
-        holdings: holdingRecords.map(({ valuedOn: _valuedOn, ...h }) => (sipFor.has(h.id) ? { ...h, sipId: sipFor.get(h.id) } : h)),
+        holdings: holdingRecords.map((h) => (sipFor.has(h.id) ? { ...h, sipId: sipFor.get(h.id) } : h)),
         sips,
         assets,
         policies,

@@ -13,10 +13,8 @@ import type {
   Loan,
   PhysicalAsset,
   Policy,
-  ScheduleRow,
   Sip,
 } from "../types";
-import { addMonths } from "../format";
 
 export const AS_OF = "2026-11-22";
 export const DATA_START = "2026-05-01";
@@ -294,35 +292,7 @@ export const LOANS: Loan[] = [
   },
 ];
 
-/**
- * Repayment schedule fixture. Builds the predetermined installment table for a
- * mock loan (standard reducing-balance EMI); the UI only reads these rows.
- */
-export function buildSchedule(loan: Loan): ScheduleRow[] {
-  const r = loan.rate / 12 / 100;
-  let balance = loan.principal;
-  const rows: ScheduleRow[] = [];
-  for (let n = 1; n <= loan.tenureMonths; n++) {
-    const interest = Math.round(balance * r);
-    let emi = loan.emi;
-    let principal = emi - interest;
-    if (n === loan.tenureMonths || principal > balance) {
-      principal = Math.round(balance);
-      emi = principal + interest;
-    }
-    balance = Math.max(0, balance - principal);
-    rows.push({
-      n,
-      date: addMonths(loan.firstEmi, n - 1, loan.emiDay),
-      emi,
-      principal,
-      interest,
-      balance: Math.round(balance),
-    });
-    if (balance <= 0) break;
-  }
-  return rows;
-}
+export { buildSchedule } from "../loans";
 
 /* ───────────── Investments ───────────── */
 

@@ -24,26 +24,11 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { ALL_NAV } from "./nav";
 import { useDensity, useRail, useTheme } from "./theme";
-import { useLedger, useUI, type InspectTarget } from "@/components/workspace/state";
-import {
-  ASSETS,
-  CARDS,
-  CASH_ACCOUNTS,
-  CATEGORIES,
-  COMMITMENTS,
-  GOALS,
-  HOLDINGS,
-  LOANS,
-  OCCURRENCES,
-  POLICIES,
-  ledgerAccountName,
-  loanStatus,
-  cardStatus,
-  entityHref,
-  AS_OF,
-} from "@myfinancespace/core/data";
+import { addRecord, useLedger, useUI, type InspectTarget } from "@/components/workspace/state";
 import { formatDate, formatMoney } from "@myfinancespace/core/format";
 import { cx } from "@/components/ui/cx";
+import { entityHref } from "@myfinancespace/core/workspace";
+import { useWorkspace } from "@/components/workspace/data";
 
 interface Cmd {
   id: string;
@@ -68,6 +53,7 @@ function score(c: Cmd, q: string): number {
 }
 
 export function CommandPalette() {
+  const ws = useWorkspace();
   const { paletteOpen, setPaletteOpen, inspect, setShortcutsOpen } = useUI();
   const { txns } = useLedger();
   const router = useRouter();
@@ -91,6 +77,19 @@ export function CommandPalette() {
     const list: Cmd[] = [];
     list.push(
       { id: "act-add", group: "Actions", label: "Add a transaction", icon: Plus, shortcut: ["N"], run: () => inspect({ kind: "new-transaction", id: "new" }) },
+      ...(
+        [
+          ["accounts", "Add an account or deposit", "bank savings current cash fd rd"],
+          ["cards", "Add a credit card", "card"],
+          ["loans", "Add a loan", "emi home car education personal"],
+          ["holdings", "Add an investment", "mutual fund stock shares gold epf ppf nps"],
+          ["assets", "Add property, vehicle or gold", "asset net worth house car jewellery"],
+          ["policies", "Add an insurance policy", "health term life vehicle"],
+          ["goals", "Add a goal", "save target"],
+          ["commitments", "Add a bill", "rent utility subscription sip premium recurring"],
+          ["categories", "Add a category", "budget"],
+        ] as const
+      ).map(([collection, label, keywords]): Cmd => ({ id: `act-add-${collection}`, group: "Actions", label, keywords, icon: Plus, run: () => inspect(addRecord(collection)) })),
       { id: "act-theme", group: "Actions", label: "Switch light / dark theme", keywords: "appearance dark mode", icon: Moon, run: theme.toggle },
       { id: "act-density", group: "Actions", label: density.density === "compact" ? "Use comfortable rows" : "Use compact rows", keywords: "density table rows", icon: Rows3, run: () => density.setDensity(density.density === "compact" ? "comfortable" : "compact") },
       { id: "act-rail", group: "Actions", label: rail.collapsed ? "Expand navigation" : "Collapse navigation", keywords: "sidebar", icon: PanelLeftClose, shortcut: ["["], run: rail.toggle },
@@ -99,26 +98,26 @@ export function CommandPalette() {
     for (const n of ALL_NAV) {
       list.push({ id: `nav-${n.href}`, group: "Go to", label: n.label, keywords: n.keywords, icon: n.icon, shortcut: ["G", n.key.toUpperCase()], run: () => router.push(n.href) });
     }
-    for (const a of CASH_ACCOUNTS) {
-      list.push({ id: `acc-${a.id}`, group: "Accounts", label: ledgerAccountName(a.id), hint: formatMoney(a.balance), keywords: `${a.institution} ${a.role} ${a.kind}`, icon: Landmark, run: open({ kind: "account", id: a.id }) });
+    for (const a of ws.cashAccounts) {
+      list.push({ id: `acc-${a.id}`, group: "Accounts", label: ws.ledgerAccountName(a.id), hint: formatMoney(a.balance), keywords: `${a.institution} ${a.role} ${a.kind}`, icon: Landmark, run: open({ kind: "account", id: a.id }) });
     }
-    for (const c of CARDS) {
-      list.push({ id: `card-${c.id}`, group: "Cards & loans", label: ledgerAccountName(c.id), hint: `${formatMoney(cardStatus(c.id, txns).outstanding)} owed`, keywords: `credit card ${c.institution}`, icon: CreditCard, run: () => router.push(entityHref({ kind: "card", id: c.id })) });
+    for (const c of ws.cards) {
+      list.push({ id: `card-${c.id}`, group: "Cards & loans", label: ws.ledgerAccountName(c.id), hint: `${formatMoney(ws.cardStatus(c.id, txns).outstanding)} owed`, keywords: `credit card ${c.institution}`, icon: CreditCard, run: () => router.push(entityHref({ kind: "card", id: c.id })) });
     }
-    for (const l of LOANS) {
-      list.push({ id: `loan-${l.id}`, group: "Cards & loans", label: `${l.name} · ${l.lender}`, hint: `${formatMoney(loanStatus(l.id).outstanding)} outstanding`, keywords: `loan emi ${l.kind}`, icon: Landmark, run: open({ kind: "loan", id: l.id }) });
+    for (const l of ws.loans) {
+      list.push({ id: `loan-${l.id}`, group: "Cards & loans", label: `${l.name} · ${l.lender}`, hint: `${formatMoney(ws.loanStatus(l.id).outstanding)} outstanding`, keywords: `loan emi ${l.kind}`, icon: Landmark, run: open({ kind: "loan", id: l.id }) });
     }
-    for (const h of HOLDINGS) {
+    for (const h of ws.holdings) {
       list.push({ id: `h-${h.id}`, group: "Investments", label: h.name, hint: formatMoney(h.current), keywords: `${h.symbol ?? ""} ${h.type} ${h.platform} ${h.assetClass}`, icon: ChartNoAxesCombined, run: open({ kind: "holding", id: h.id }) });
     }
-    for (const g of GOALS) list.push({ id: `g-${g.id}`, group: "Goals", label: g.name, hint: `target ${formatMoney(g.target, { compact: true })}`, keywords: "goal", icon: Flag, run: open({ kind: "goal", id: g.id }) });
-    for (const p of POLICIES) list.push({ id: `p-${p.id}`, group: "Insurance", label: `${p.insurer} ${p.name}`, hint: `renews ${formatDate(p.renewsOn, "d MMM yyyy")}`, keywords: `insurance policy ${p.kind} ${p.insured}`, icon: ShieldCheck, run: open({ kind: "policy", id: p.id }) });
-    for (const a of ASSETS) list.push({ id: `as-${a.id}`, group: "Assets", label: a.name, hint: formatMoney(a.currentValue, { compact: true }), keywords: `${a.kind} ${a.detail}`, icon: Scale, run: open({ kind: "asset", id: a.id }) });
-    for (const c of COMMITMENTS) {
-      const next = OCCURRENCES.find((o) => o.commitmentId === c.id && o.date >= AS_OF) ?? OCCURRENCES.find((o) => o.commitmentId === c.id);
+    for (const g of ws.goals) list.push({ id: `g-${g.id}`, group: "Goals", label: g.name, hint: `target ${formatMoney(g.target, { compact: true })}`, keywords: "goal", icon: Flag, run: open({ kind: "goal", id: g.id }) });
+    for (const p of ws.policies) list.push({ id: `p-${p.id}`, group: "Insurance", label: `${p.insurer} ${p.name}`, hint: `renews ${formatDate(p.renewsOn, "d MMM yyyy")}`, keywords: `insurance policy ${p.kind} ${p.insured}`, icon: ShieldCheck, run: open({ kind: "policy", id: p.id }) });
+    for (const a of ws.assets) list.push({ id: `as-${a.id}`, group: "Assets", label: a.name, hint: formatMoney(a.currentValue, { compact: true }), keywords: `${a.kind} ${a.detail}`, icon: Scale, run: open({ kind: "asset", id: a.id }) });
+    for (const c of ws.commitments) {
+      const next = ws.occurrences.find((o) => o.commitmentId === c.id && o.date >= ws.today) ?? ws.occurrences.find((o) => o.commitmentId === c.id);
       if (next) list.push({ id: `c-${c.id}`, group: "Bills & commitments", label: c.name, hint: `${formatDate(next.date, "d MMM")} · ${formatMoney(next.amount)}`, keywords: `bill ${c.kind} ${c.cadence}`, icon: CalendarDays, run: open({ kind: "commitment", id: next.id }) });
     }
-    for (const c of CATEGORIES.filter((c) => c.budget || c.group === "income")) {
+    for (const c of ws.categories.filter((c) => c.budget || c.group === "income")) {
       list.push({ id: `cat-${c.id}`, group: "Categories", label: c.name, hint: "transactions", keywords: "category spending", icon: TagIcon, run: () => router.push(`/transactions?category=${c.id}&period=all`) });
     }
     return list;

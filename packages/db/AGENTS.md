@@ -28,6 +28,10 @@ The database runs on Neon today and must move to any other Postgres by changing 
 - Money is `bigint` minor units in a `*_minor` column, next to a `currency` column. Convert only through `toMinorUnits` and `fromMinorUnits` in `@myfinancespace/core/money`. Unit counts, prices and equity figures are `numeric(20, 8)`.
 - Never store a derived figure: balances, card outstanding, loan outstanding, net worth and bill status are computed when read (`src/repositories/ledger.ts`). Rules such as "a bill is paid when" live in the core (`@myfinancespace/core/occurrences`), and the repositories call them.
 
+## Sign-in
+
+`src/auth.ts` (`createAuth`) configures Better Auth over this package's tables (Decision 5). Its user is `users`, with `name` mapped to `display_name`, and its sessions, sign-in accounts and verification codes live in `auth_sessions`, `auth_accounts` and `auth_verifications`. Those three are sign-in state, not records: Better Auth creates and deletes their rows, and they don't soft-delete or sync. Add a provider such as Google as a `socialProviders` entry there, never as new tables. `createAuth` reads no environment variables: the app passes the database, secret and URLs in.
+
 ## Repositories
 
 - Every operation takes the `userId` it acts for, and reads only that user's live rows.

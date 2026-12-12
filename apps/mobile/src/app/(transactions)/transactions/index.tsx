@@ -1,4 +1,4 @@
-import { AS_OF, CATEGORIES, DATA_START_DATE, ledgerAccountIds, ledgerAccountName } from "@myfinancespace/core/data";
+import { AS_OF, CATEGORIES, DATA_START_DATE, getCategory, ledgerAccountIds, ledgerAccountName } from "@myfinancespace/core/data";
 import { countLabel, formatDate, formatMonth, monthOf } from "@myfinancespace/core/format";
 import { filterTransactions, periodRange, resolvePeriod, transactionTotals, viewAmount, type TxnFilter, type TxnPeriod, type TxnTypeGroup } from "@myfinancespace/core/transactions";
 import { space } from "@myfinancespace/tokens";
@@ -44,7 +44,7 @@ export default function Transactions() {
   const filter: TxnFilter = { period: params.period, accountId: params.account, categoryId: params.category, type: params.type, query };
   const period = resolvePeriod(filter, "month");
   const [from, to] = periodRange(period, { asOf: AS_OF, ledgerStart: DATA_START_DATE }, { from: params.from, to: params.to });
-  const rows = filterTransactions(txns, filter, [from, to]);
+  const rows = filterTransactions(txns, filter, [from, to], (id) => getCategory(id).name);
   const totals = transactionTotals(rows, params.account);
   const set = (patch: Params) => router.setParams(patch);
 

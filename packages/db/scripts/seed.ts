@@ -4,8 +4,8 @@
  */
 import { sql } from "drizzle-orm";
 import { connect } from "../src/client";
-import { createRepositories, inTransaction } from "../src/repositories";
-import { seedDemoWorkspace } from "../src/seed/demo";
+import { createRepositories } from "../src/repositories";
+import { DEMO_EMAIL, DEMO_PASSWORD, seedDemoWorkspace } from "../src/seed/demo";
 import { verifyDemoWorkspace } from "../src/seed/verify";
 import { databaseUrl, describe } from "./env";
 
@@ -37,7 +37,7 @@ async function main() {
   const { db, close } = connect(url);
   try {
     const started = Date.now();
-    const { userId, ids } = await inTransaction(db, seedDemoWorkspace);
+    const { userId, ids } = await db.transaction((tx) => seedDemoWorkspace(createRepositories(tx), tx));
     const seconds = ((Date.now() - started) / 1000).toFixed(1);
 
     const counts = await db.execute<{ table: string; rows: number }>(
@@ -53,6 +53,7 @@ async function main() {
       process.exitCode = 1;
     } else {
       console.log("\nRead back through the repositories, it matches the fixtures exactly, balances and bill statuses included.");
+      console.log(`Sign in as ${DEMO_EMAIL} with the password "${DEMO_PASSWORD}" to see it.`);
     }
   } finally {
     await close();

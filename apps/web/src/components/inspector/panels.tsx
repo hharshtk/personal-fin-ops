@@ -2,47 +2,19 @@
 
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { Lock, PenLine, Pencil, Repeat2, Trash2 } from "lucide-react";
+import { CalendarPlus, Lock, PenLine, Pencil, Repeat2, Trash2 } from "lucide-react";
 import type { EntityRef, Transaction } from "@myfinancespace/core/types";
-import {
-  AS_OF,
-  accountLedger,
-  amountFor,
-  budgetFor,
-  CATEGORIES,
-  cardStatus,
-  entityHref,
-  getAccount,
-  getAsset,
-  getCard,
-  getCategory,
-  getCommitment,
-  getGoal,
-  getHolding,
-  getLoan,
-  getPolicy,
-  goalProgress,
-  HOLDINGS,
-  ledgerAccountName,
-  ledgerAccountShort,
-  loanSchedule,
-  loanStatus,
-  LOANS,
-  OCCURRENCES,
-  portfolioSummary,
-  remainingBillAmount,
-  SIPS,
-  entityName,
-  ASSET_CLASSES,
-} from "@myfinancespace/core/data";
 import { diffDays, durationLabel, formatDate, formatMonth, monthOf, monthsBetween, relativeDays } from "@myfinancespace/core/format";
-import { useLedger, useUI } from "@/components/workspace/state";
+import { addRecord, editRecord, useLedger, useRecords, useUI } from "@/components/workspace/state";
+import { CADENCES, CASH_ACCOUNT_KINDS, CATEGORY_GROUPS, type Collection } from "@myfinancespace/core/records";
+import { emiBill } from "@/components/records/specs";
 import { usePayOccurrence } from "@/components/workspace/actions";
-import { earlierOccurrences, effectiveStatus, paymentFor } from "@myfinancespace/core/payments";
 import { canEditTransaction } from "@myfinancespace/core/transactions";
 import { Money, Pct } from "@/components/ui/money";
 import { BudgetMeter, DateMark, Facts, OccurrenceTag, Progress, Tag } from "@/components/ui/primitives";
 import { cx } from "@/components/ui/cx";
+import { ASSET_CLASSES, amountFor, entityHref, shareOf } from "@myfinancespace/core/workspace";
+import { useWorkspace } from "@/components/workspace/data";
 
 /* ───────────── Shared pieces ───────────── */
 
@@ -112,6 +84,31 @@ function OpenLink({ href, children }: { href: string; children: ReactNode }) {
   );
 }
 
+/** Edit and Delete for the record a panel shows. Delete offers Undo, and refuses while other records use it. */
+function RecordActions({ collection, id, noun, children }: { collection: Collection; id: string; noun?: string; children?: ReactNode }) {
+  const { inspect, closeInspector } = useUI();
+  const records = useRecords();
+  return (
+    <Block>
+      <div className="flex flex-wrap gap-2">
+        {children}
+        <button type="button" className="btn btn-sm min-h-11 sm:min-h-0" onClick={() => inspect(editRecord(collection, id), { push: true })}>
+          <Pencil size={13} aria-hidden /> Edit{noun ? ` ${noun}` : ""}
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm btn-danger min-h-11 sm:min-h-0"
+          onClick={() => {
+            if (records.remove(collection, id)) closeInspector();
+          }}
+        >
+          <Trash2 size={13} aria-hidden /> Delete{noun ? ` ${noun}` : ""}
+        </button>
+      </div>
+    </Block>
+  );
+}
+
 /* ───────────── Transaction ───────────── */
 
 const TYPE_LABEL: Record<string, string> = {
@@ -127,13 +124,14 @@ const TYPE_LABEL: Record<string, string> = {
 };
 
 export function TransactionInspector({ id }: { id: string }) {
+  const ws = useWorkspace();
   const { txns, updateTxn, deleteTxn, restoreTxn } = useLedger();
   const { inspect, closeInspector, toast } = useUI();
   const t = txns.find((x) => x.id === id);
-  if (!t) return <Head title="Transaction removed" sub="This transaction was deleted in this session." />;
+  if (!t) return <Head title="Transaction removed" sub="This transaction was deleted." />;
   const manual = t.source === "manual";
   const similar = txns.filter((x) => x.description === t.description && x.id !== t.id).slice(0, 4);
-  const spendCats = CATEGORIES.filter((c) => c.group === "essentials" || c.group === "lifestyle");
+  const spendCats = ws.categories.filter((c) => c.group === "essentials" || c.group === "lifestyle");
 
   return (
     <div>
@@ -146,12 +144,12 @@ export function TransactionInspector({ id }: { id: string }) {
       <Block>
         <Facts
           items={[
-            ["Account", <RefLink key="a" target={{ kind: getCard(t.accountId) ? "card" : "account", id: t.accountId }}>{ledgerAccountName(t.accountId)}</RefLink>],
+            ["Account", <RefLink key="a" target={{ kind: ws.getCard(t.accountId) ? "card" : "account", id: t.accountId }}>{ws.ledgerAccountName(t.accountId)}</RefLink>],
             ["Method", t.method],
             ...(t.counterpartyId
-              ? ([["To", <RefLink key="c" target={{ kind: getCard(t.counterpartyId) ? "card" : "account", id: t.counterpartyId }}>{ledgerAccountName(t.counterpartyId)}</RefLink>]] as [ReactNode, ReactNode][])
+              ? ([["To", <RefLink key="c" target={{ kind: ws.getCard(t.counterpartyId) ? "card" : "account", id: t.counterpartyId }}>{ws.ledgerAccountName(t.counterpartyId)}</RefLink>]] as [ReactNode, ReactNode][])
               : []),
-            ...(t.link ? ([["Linked to", <RefLink key="l" target={t.link}>{entityName(t.link)}</RefLink>]] as [ReactNode, ReactNode][]) : []),
+            ...(t.link ? ([["Linked to", <RefLink key="l" target={t.link}>{ws.entityName(t.link)}</RefLink>]] as [ReactNode, ReactNode][]) : []),
             ["Status", t.status === "cleared" ? "Cleared" : "Pending"],
             // Only bank entries have a reference worth quoting.
             ...(manual ? [] : ([["Reference", <span key="r" className="num text-ink-2">{t.id.toUpperCase()}</span>]] as [ReactNode, ReactNode][])),
@@ -168,7 +166,7 @@ export function TransactionInspector({ id }: { id: string }) {
             ))}
           </select>
         ) : (
-          <p className="text-sm text-ink">{getCategory(t.categoryId).name}</p>
+          <p className="text-sm text-ink">{ws.getCategory(t.categoryId).name}</p>
         )}
         <label className="field-label mt-3" htmlFor={`note-${t.id}`}>
           Note
@@ -228,15 +226,16 @@ export function TransactionInspector({ id }: { id: string }) {
 /* ───────────── Cash account / deposit ───────────── */
 
 export function AccountInspector({ id }: { id: string }) {
+  const ws = useWorkspace();
   const { txns } = useLedger();
-  const a = getAccount(id);
+  const a = ws.getAccount(id);
   if (!a) return <Head title="Account not found" />;
-  const ledger = accountLedger(id, txns);
+  const ledger = ws.accountLedger(id, txns);
   const balance = ledger[0]?.balance ?? a.balance;
   const recent = ledger.slice(0, 6);
   const balances = new Map(recent.map((r) => [r.txn.id, r.balance]));
   const deposit = a.kind === "fd" || a.kind === "rd";
-  const goal = a.goalId ? getGoal(a.goalId) : undefined;
+  const goal = a.goalId ? ws.getGoal(a.goalId) : undefined;
 
   return (
     <div>
@@ -249,17 +248,17 @@ export function AccountInspector({ id }: { id: string }) {
                   ["Principal", <Money key="p" value={a.principal!} />],
                   ["Rate", `${a.interestRate}% p.a.`],
                   ["Opened", formatDate(a.openedOn)],
-                  ["Matures", <span key="m">{formatDate(a.maturityDate!)} <span className="text-ink-3">({relativeDays(a.maturityDate!, AS_OF)})</span></span>],
+                  ["Matures", <span key="m">{formatDate(a.maturityDate!)} <span className="text-ink-3">({relativeDays(a.maturityDate!, ws.today)})</span></span>],
                   ["Maturity value", <Money key="mv" value={a.maturityAmount!} />],
                   ...(a.kind === "rd"
                     ? ([["Installments", `${a.installmentsPaid} of ${a.installmentsTotal} · ₹${a.installment!.toLocaleString("en-IN")}/mo`]] as [ReactNode, ReactNode][])
                     : []),
                 ]
               : [
-                  ["Type", a.kind === "cash" ? "Cash" : "Savings account"],
+                  ["Type", CASH_ACCOUNT_KINDS.find((k) => k.value === a.kind)?.label ?? a.kind],
                   ["Interest", a.interestRate ? `${a.interestRate}% p.a.` : "None"],
                   ["Opened", formatDate(a.openedOn)],
-                  ["Transactions", `${ledger.length} since May`],
+                  ["Transactions", `${ledger.length} since ${formatDate(ws.openingBalances[id]?.on ?? ws.ledgerStart, "d MMM yyyy")}`],
                 ]
           }
         />
@@ -281,6 +280,7 @@ export function AccountInspector({ id }: { id: string }) {
           {!deposit && <OpenLink href={`/transactions?account=${id}&period=all`}>All transactions</OpenLink>}
         </div>
       </Block>
+      <RecordActions collection="accounts" id={id} />
     </div>
   );
 }
@@ -288,14 +288,15 @@ export function AccountInspector({ id }: { id: string }) {
 /* ───────────── Credit card ───────────── */
 
 export function CardInspector({ id }: { id: string }) {
+  const ws = useWorkspace();
   const { txns, paidOccurrences } = useLedger();
   const pay = usePayOccurrence();
-  const card = getCard(id);
+  const card = ws.getCard(id);
   if (!card) return <Head title="Card not found" />;
-  const st = cardStatus(id, txns);
-  const occ = OCCURRENCES.find((o) => o.commitmentId === st.commitment?.id && o.date === st.lastStatement?.due);
-  const eff = occ ? effectiveStatus(occ, paidOccurrences) : undefined;
-  const ledger = accountLedger(id, txns).slice(0, 6);
+  const st = ws.cardStatus(id, txns);
+  const occ = ws.occurrences.find((o) => o.commitmentId === st.commitment?.id && o.date === st.lastStatement?.due);
+  const eff = occ ? ws.effectiveStatus(occ, paidOccurrences) : undefined;
+  const ledger = ws.accountLedger(id, txns).slice(0, 6);
 
   return (
     <div>
@@ -318,7 +319,7 @@ export function CardInspector({ id }: { id: string }) {
             ["Unbilled", <Money key="u" value={st.unbilled} />],
             ["Credit limit", <Money key="l" value={card.limit} />],
             ["Available", <Money key="a" value={st.available} />],
-            ["Rewards", card.rewardPoints ? `${card.rewardPoints.toLocaleString("en-IN")} points` : "Amazon Pay cashback"],
+            ["Rewards", ws.cardRewards[id]?.kind === "cashback" ? "Cashback" : `${card.rewardPoints.toLocaleString("en-IN")} points`],
           ]}
         />
         <div className="mt-4">
@@ -331,7 +332,7 @@ export function CardInspector({ id }: { id: string }) {
         </div>
         {occ && eff && eff.status !== "paid" && (
           <button type="button" className="btn btn-primary btn-sm mt-4" onClick={() => pay(occ)}>
-            Mark statement paid from {ledgerAccountShort(getCommitment(occ.commitmentId)!.payFromId)}
+            Mark statement paid from {ws.ledgerAccountShort(ws.getCommitment(occ.commitmentId)!.payFromId)}
           </button>
         )}
       </Block>
@@ -341,6 +342,7 @@ export function CardInspector({ id }: { id: string }) {
       <Block>
         <OpenLink href={entityHref({ kind: "card", id })}>Open credit card dashboard</OpenLink>
       </Block>
+      <RecordActions collection="cards" id={id} />
     </div>
   );
 }
@@ -348,11 +350,13 @@ export function CardInspector({ id }: { id: string }) {
 /* ───────────── Loan ───────────── */
 
 export function LoanInspector({ id }: { id: string }) {
-  const loan = getLoan(id);
+  const ws = useWorkspace();
+  const { inspect } = useUI();
+  const loan = ws.getLoan(id);
   if (!loan) return <Head title="Loan not found" />;
-  const s = loanStatus(id);
-  const upcoming = loanSchedule(id).filter((r) => r.date > AS_OF).slice(0, 3);
-  const asset = loan.assetId ? getAsset(loan.assetId) : undefined;
+  const s = ws.loanStatus(id);
+  const upcoming = ws.loanSchedule(id).filter((r) => r.date > ws.today).slice(0, 3);
+  const asset = loan.assetId ? ws.getAsset(loan.assetId) : undefined;
 
   return (
     <div>
@@ -374,7 +378,7 @@ export function LoanInspector({ id }: { id: string }) {
             ["Ends", `${formatDate(s.endDate, "MMM yyyy")} · ${durationLabel(s.remainingCount)} left`],
             ["Interest paid", <Money key="ip" value={s.interestPaid} />],
             ["Interest to come", <Money key="ir" value={s.interestRemaining} />],
-            ["Paid from", <RefLink key="d" target={{ kind: "account", id: loan.debitAccountId }}>{ledgerAccountShort(loan.debitAccountId)}</RefLink>],
+            ["Paid from", <RefLink key="d" target={{ kind: "account", id: loan.debitAccountId }}>{ws.ledgerAccountShort(loan.debitAccountId)}</RefLink>],
             ...(asset ? ([["Financed", <RefLink key="as" target={{ kind: "asset", id: asset.id }}>{asset.name}</RefLink>]] as [ReactNode, ReactNode][]) : []),
           ]}
         />
@@ -394,7 +398,7 @@ export function LoanInspector({ id }: { id: string }) {
             {upcoming.map((r) => (
               <tr key={r.n} className="border-t border-rule">
                 <td className="py-1.5">
-                  <DateMark date={r.date} tone={diffDays(r.date, AS_OF) <= 14 ? "due" : "default"} />
+                  <DateMark date={r.date} tone={diffDays(r.date, ws.today) <= 14 ? "due" : "default"} />
                 </td>
                 <td className="py-1.5 text-right">
                   <Money value={r.principal} />
@@ -413,6 +417,13 @@ export function LoanInspector({ id }: { id: string }) {
       <Block>
         <OpenLink href={`/liabilities/${id}`}>Open repayment schedule</OpenLink>
       </Block>
+      <RecordActions collection="loans" id={id}>
+        {!ws.commitments.some((c) => c.link?.kind === "loan" && c.link.id === id) && s.next && (
+          <button type="button" className="btn btn-sm min-h-11 sm:min-h-0" onClick={() => inspect(emiBill(loan, ws), { push: true })}>
+            <CalendarPlus size={13} aria-hidden /> Add EMI to bills
+          </button>
+        )}
+      </RecordActions>
     </div>
   );
 }
@@ -424,12 +435,13 @@ function formatMoneyPlain(n: number) {
 /* ───────────── Holding ───────────── */
 
 export function HoldingInspector({ id }: { id: string }) {
+  const ws = useWorkspace();
   const { txns } = useLedger();
-  const h = getHolding(id);
+  const h = ws.getHolding(id);
   if (!h) return <Head title="Holding not found" />;
   const gain = h.current - h.invested;
-  const total = portfolioSummary().current;
-  const sip = h.sipId ? SIPS.find((s) => s.id === h.sipId) : undefined;
+  const total = ws.portfolioSummary().current;
+  const sip = h.sipId ? ws.sips.find((s) => s.id === h.sipId) : undefined;
   const linked = txns.filter((t) => t.link?.kind === "holding" && t.link.id === id).slice(0, 6);
   const cls = ASSET_CLASSES.find((c) => c.id === h.assetClass)!;
 
@@ -447,7 +459,7 @@ export function HoldingInspector({ id }: { id: string }) {
         sub={
           <span className="flex flex-wrap items-center gap-x-3">
             <Money value={gain} sign="always" tone="gain" />
-            <Pct value={(gain / h.invested) * 100} sign tone="gain" />
+            <Pct value={shareOf(gain, h.invested)} sign tone="gain" />
             {h.xirr !== undefined && <span className="text-ink-3">XIRR {h.xirr.toFixed(1)}%</span>}
           </span>
         }
@@ -465,7 +477,7 @@ export function HoldingInspector({ id }: { id: string }) {
                 ] as [ReactNode, ReactNode][])
               : []),
             ["Invested", <Money key="iv" value={h.invested} />],
-            ["Portfolio weight", <Pct key="w" value={(h.current / total) * 100} />],
+            ["Portfolio weight", <Pct key="w" value={shareOf(h.current, total)} />],
             ...(h.dayChangePct !== undefined ? ([["Last session", <Pct key="d" value={h.dayChangePct} sign tone="gain" />]] as [ReactNode, ReactNode][]) : []),
           ]}
         />
@@ -483,12 +495,12 @@ export function HoldingInspector({ id }: { id: string }) {
             <p className="flex items-center gap-1.5 text-sm text-ink">
               <Repeat2 size={14} className="text-ink-3" aria-hidden />
               {sip.kind} of <Money value={sip.amount} className="font-semibold" /> on the {ordinal(sip.day)}, from{" "}
-              <RefLink target={{ kind: "account", id: sip.debitAccountId }}>{ledgerAccountShort(sip.debitAccountId)}</RefLink>
+              <RefLink target={{ kind: "account", id: sip.debitAccountId }}>{ws.ledgerAccountShort(sip.debitAccountId)}</RefLink>
             </p>
           )}
           {h.goalId && (
             <p className="mt-2 text-sm text-ink-2">
-              Counts towards <RefLink target={{ kind: "goal", id: h.goalId }}>{getGoal(h.goalId)?.name}</RefLink>
+              Counts towards <RefLink target={{ kind: "goal", id: h.goalId }}>{ws.getGoal(h.goalId)?.name}</RefLink>
             </p>
           )}
         </Block>
@@ -501,6 +513,7 @@ export function HoldingInspector({ id }: { id: string }) {
       <Block>
         <OpenLink href={`/investments?class=${h.assetClass}&h=${h.id}`}>Show in portfolio</OpenLink>
       </Block>
+      <RecordActions collection="holdings" id={id} />
     </div>
   );
 }
@@ -514,11 +527,12 @@ function ordinal(n: number) {
 /* ───────────── Physical asset ───────────── */
 
 export function AssetInspector({ id }: { id: string }) {
-  const a = getAsset(id);
+  const ws = useWorkspace();
+  const a = ws.getAsset(id);
   if (!a) return <Head title="Asset not found" />;
-  const loan = a.loanId ? loanStatus(a.loanId) : undefined;
-  const policy = a.policyId ? getPolicy(a.policyId) : undefined;
-  const familyLoan = LOANS.filter((l) => l.assetId === id && l.id !== a.loanId).map((l) => loanStatus(l.id));
+  const loan = a.loanId ? ws.loanStatus(a.loanId) : undefined;
+  const policy = a.policyId ? ws.getPolicy(a.policyId) : undefined;
+  const familyLoan = ws.loans.filter((l) => l.assetId === id && l.id !== a.loanId).map((l) => ws.loanStatus(l.id));
   const owed = (loan?.outstanding ?? 0) + familyLoan.reduce((s, l) => s + l.outstanding, 0);
 
   return (
@@ -533,7 +547,7 @@ export function AssetInspector({ id }: { id: string }) {
             ["Your equity", <Money key="e" value={a.currentValue - owed} />],
           ]}
         />
-        <p className="mt-3 text-xs text-ink-3">{a.valuationNote}. Estimates only; no market data is fetched.</p>
+        <p className="mt-3 text-xs text-ink-3">{a.valuationNote ? `${a.valuationNote.replace(/\.$/, "")}. ` : ""}Your own estimate; no market data is fetched.</p>
       </Block>
       {(loan || familyLoan.length > 0 || policy) && (
         <Block title="Linked">
@@ -559,6 +573,7 @@ export function AssetInspector({ id }: { id: string }) {
           </ul>
         </Block>
       )}
+      <RecordActions collection="assets" id={id} />
     </div>
   );
 }
@@ -566,13 +581,15 @@ export function AssetInspector({ id }: { id: string }) {
 /* ───────────── Policy ───────────── */
 
 export function PolicyInspector({ id }: { id: string }) {
+  const ws = useWorkspace();
+  const { inspect } = useUI();
   const { paidOccurrences } = useLedger();
   const pay = usePayOccurrence();
-  const p = getPolicy(id);
+  const p = ws.getPolicy(id);
   if (!p) return <Head title="Policy not found" />;
-  const occ = OCCURRENCES.find((o) => getCommitment(o.commitmentId)?.link?.id === id);
-  const eff = occ ? effectiveStatus(occ, paidOccurrences) : undefined;
-  const days = diffDays(p.renewsOn, AS_OF);
+  const occ = ws.occurrences.find((o) => ws.getCommitment(o.commitmentId)?.link?.id === id);
+  const eff = occ ? ws.effectiveStatus(occ, paidOccurrences) : undefined;
+  const days = diffDays(p.renewsOn, ws.today);
 
   return (
     <div>
@@ -581,16 +598,16 @@ export function PolicyInspector({ id }: { id: string }) {
         <Facts
           items={[
             ["Premium", p.premium ? <Money key="p" value={p.premium} /> : "Paid by employer"],
-            ["Renews", <span key="r" className={cx(days <= 30 && "font-semibold text-red")}>{formatDate(p.renewsOn)} ({relativeDays(p.renewsOn, AS_OF)})</span>],
+            ["Renews", <span key="r" className={cx(days <= 30 && "font-semibold text-red")}>{formatDate(p.renewsOn)} ({relativeDays(p.renewsOn, ws.today)})</span>],
             ["Insured", p.insured],
             ["Nominee", p.nominee ?? "—"],
             ["Policy since", formatDate(p.startedOn, "MMM yyyy")],
-            ["Pays from", p.payFromId ? ledgerAccountShort(p.payFromId) : "—"],
+            ["Pays from", p.payFromId ? ws.ledgerAccountShort(p.payFromId) : "—"],
           ]}
         />
         {p.assetId && (
           <p className="mt-3 text-sm text-ink-2">
-            Covers <RefLink target={{ kind: "asset", id: p.assetId }}>{getAsset(p.assetId)?.name}</RefLink>
+            Covers <RefLink target={{ kind: "asset", id: p.assetId }}>{ws.getAsset(p.assetId)?.name}</RefLink>
           </p>
         )}
         {occ && eff && eff.status !== "paid" && (
@@ -604,13 +621,31 @@ export function PolicyInspector({ id }: { id: string }) {
           </div>
         )}
       </Block>
-      <Block title="What it covers">
-        <ul className="list-disc space-y-1 pl-4 text-sm text-ink-2 marker:text-ink-3">
-          {p.features.map((f) => (
-            <li key={f}>{f}</li>
-          ))}
-        </ul>
-      </Block>
+      {p.features.length > 0 && (
+        <Block title="What it covers">
+          <ul className="list-disc space-y-1 pl-4 text-sm text-ink-2 marker:text-ink-3">
+            {p.features.map((f) => (
+              <li key={f}>{f}</li>
+            ))}
+          </ul>
+        </Block>
+      )}
+      <RecordActions collection="policies" id={id}>
+        {!occ && p.premium > 0 && p.payFromId && ws.categories.length > 0 && (
+          <button
+            type="button"
+            className="btn btn-sm min-h-11 sm:min-h-0"
+            onClick={() =>
+              inspect(
+                addRecord("commitments", { kind: "insurance", name: `${p.name} premium`, amount: p.premium, cadence: "Yearly", startsOn: p.renewsOn, payFromId: p.payFromId, link: `policy:${p.id}` }),
+                { push: true },
+              )
+            }
+          >
+            <CalendarPlus size={13} aria-hidden /> Add premium to bills
+          </button>
+        )}
+      </RecordActions>
     </div>
   );
 }
@@ -618,10 +653,11 @@ export function PolicyInspector({ id }: { id: string }) {
 /* ───────────── Goal ───────────── */
 
 export function GoalInspector({ id }: { id: string }) {
-  const g = getGoal(id);
+  const ws = useWorkspace();
+  const g = ws.getGoal(id);
   if (!g) return <Head title="Goal not found" />;
-  const p = goalProgress(id);
-  const monthsLeft = monthsBetween(AS_OF, g.targetDate);
+  const p = ws.goalProgress(id);
+  const monthsLeft = monthsBetween(ws.today, g.targetDate);
   return (
     <div>
       <Head
@@ -649,10 +685,11 @@ export function GoalInspector({ id }: { id: string }) {
         <p className="mt-3 text-sm text-ink-2">{g.note}</p>
       </Block>
       <Block title="Money set aside">
+        {!g.allocations.length && <p className="text-sm text-ink-3">Nothing earmarked yet. Edit the goal to set aside part of an account or investment.</p>}
         <ul className="space-y-2">
           {g.allocations.map((a) => {
             const isHolding = a.ref.kind === "holding";
-            const label = isHolding ? getHolding(a.ref.id)?.name : ledgerAccountName(a.ref.id, { withMask: false });
+            const label = isHolding ? ws.getHolding(a.ref.id)?.name : ws.ledgerAccountName(a.ref.id, { withMask: false });
             return (
               <li key={a.ref.id} className="flex items-baseline justify-between gap-3 text-sm">
                 <RefLink target={a.ref}>{label}</RefLink>
@@ -666,6 +703,7 @@ export function GoalInspector({ id }: { id: string }) {
       <Block>
         <OpenLink href="/goals">Open goals</OpenLink>
       </Block>
+      <RecordActions collection="goals" id={id} />
     </div>
   );
 }
@@ -679,21 +717,23 @@ export function GoalStatus({ status }: { status: "on_track" | "behind" | "ahead"
 /* ───────────── Bill / commitment occurrence ───────────── */
 
 export function OccurrenceInspector({ id }: { id: string }) {
+  const ws = useWorkspace();
   const { paidOccurrences, txns } = useLedger();
   const pay = usePayOccurrence();
-  const occ = OCCURRENCES.find((o) => o.id === id) ?? OCCURRENCES.find((o) => o.commitmentId === id && o.status !== "paid");
-  if (!occ) return <Head title="Bill not found" />;
-  const c = getCommitment(occ.commitmentId)!;
-  const eff = effectiveStatus(occ, paidOccurrences);
-  const history = earlierOccurrences(occ);
-  const paidTxn = paymentFor(occ, txns);
+  const occ = ws.occurrences.find((o) => o.id === id) ?? ws.occurrences.find((o) => o.commitmentId === id && o.status !== "paid");
+  const c = ws.getCommitment(occ?.commitmentId ?? id);
+  if (!c) return <Head title="Bill not found" sub="It was deleted, here or on another device." />;
+  if (!occ) return <CommitmentSummary id={c.id} />;
+  const eff = ws.effectiveStatus(occ, paidOccurrences);
+  const history = ws.earlierOccurrences(occ);
+  const paidTxn = ws.paymentFor(occ, txns);
 
   return (
     <div>
       <Head
         eyebrow={`${c.cadence} · ${c.autopay ? "Autopay" : "Manual payment"}`}
         title={c.name}
-        figure={<Money value={eff.status === "paid" ? occ.amount : remainingBillAmount(occ, txns)} className={cx(eff.status === "paid" && "struck")} />}
+        figure={<Money value={eff.status === "paid" ? occ.amount : ws.remainingBillAmount(occ, txns)} className={cx(eff.status === "paid" && "struck")} />}
         sub={
           <span className="flex items-center gap-3">
             <span>
@@ -706,18 +746,18 @@ export function OccurrenceInspector({ id }: { id: string }) {
       <Block>
         <Facts
           items={[
-            ["Pays from", <RefLink key="p" target={{ kind: getCard(c.payFromId) ? "card" : "account", id: c.payFromId }}>{ledgerAccountShort(c.payFromId)}</RefLink>],
-            ["Category", getCategory(c.categoryId).name],
-            ...(c.link ? ([["For", <RefLink key="l" target={c.link}>{entityName(c.link)}</RefLink>]] as [ReactNode, ReactNode][]) : []),
+            ["Pays from", <RefLink key="p" target={{ kind: ws.getCard(c.payFromId) ? "card" : "account", id: c.payFromId }}>{ws.ledgerAccountShort(c.payFromId)}</RefLink>],
+            ["Category", ws.getCategory(c.categoryId).name],
+            ...(c.link ? ([["For", <RefLink key="l" target={c.link}>{ws.entityName(c.link)}</RefLink>]] as [ReactNode, ReactNode][]) : []),
             ["Amount", c.variable ? "Varies each cycle" : "Fixed"],
           ]}
         />
         {(eff.status === "due" || eff.status === "overdue") && (
           <button type="button" className="btn btn-primary btn-sm mt-4" onClick={() => pay(occ)}>
-            Mark as paid from {ledgerAccountShort(c.payFromId)}
+            Mark as paid from {ws.ledgerAccountShort(c.payFromId)}
           </button>
         )}
-        {eff.status === "overdue" && <p className="mt-2 text-xs text-red">{-diffDays(occ.date, AS_OF)} days late. Most billers add a late fee after 7 days.</p>}
+        {eff.status === "overdue" && <p className="mt-2 text-xs text-red">{-diffDays(occ.date, ws.today)} days late. Most billers add a late fee after 7 days.</p>}
         {paidTxn && (
           <p className="mt-3 text-sm text-ink-2">
             {eff.status === "paid" ? "Paid by" : "Last payment"} <RefLink target={{ kind: "transaction", id: paidTxn.id }}>{paidTxn.description}</RefLink> on {formatDate(paidTxn.date, "d MMM")}
@@ -742,6 +782,34 @@ export function OccurrenceInspector({ id }: { id: string }) {
       <Block>
         <OpenLink href="/calendar">Open bills & calendar</OpenLink>
       </Block>
+      <RecordActions collection="commitments" id={c.id} noun="bill" />
+    </div>
+  );
+}
+
+/** A bill with nothing due in the calendar's months yet: what it is and when it comes round. */
+function CommitmentSummary({ id }: { id: string }) {
+  const ws = useWorkspace();
+  const c = ws.getCommitment(id)!;
+  return (
+    <div>
+      <Head
+        eyebrow={`${CADENCES.find((k) => k.value === c.cadence)?.label ?? c.cadence} · ${c.autopay ? "Autopay" : "Manual payment"}`}
+        title={c.name}
+        figure={<Money value={c.amount} />}
+        sub={c.startsOn ? `First due ${formatDate(c.startsOn)}` : undefined}
+      />
+      <Block>
+        <Facts
+          items={[
+            ["Pays from", ws.ledgerAccountShort(c.payFromId)],
+            ["Category", ws.getCategory(c.categoryId).name],
+            ...(c.link ? ([["For", <RefLink key="l" target={c.link}>{ws.entityName(c.link)}</RefLink>]] as [ReactNode, ReactNode][]) : []),
+          ]}
+        />
+        <p className="mt-3 text-sm text-ink-2">Each time it falls due, it appears on the calendar for you to mark paid.</p>
+      </Block>
+      <RecordActions collection="commitments" id={c.id} noun="bill" />
     </div>
   );
 }
@@ -749,17 +817,18 @@ export function OccurrenceInspector({ id }: { id: string }) {
 /* ───────────── Spending category ───────────── */
 
 export function CategoryInspector({ id }: { id: string }) {
+  const ws = useWorkspace();
   const { txns } = useLedger();
-  const cat = getCategory(id);
-  const month = monthOf(AS_OF);
-  const line = budgetFor(month, txns).find((b) => b.category.id === id);
+  const cat = ws.getCategory(id);
+  const month = monthOf(ws.today);
+  const line = ws.budgetFor(month, txns).find((b) => b.category.id === id);
   const rows = txns.filter((t) => t.categoryId === id && monthOf(t.date) === month);
   const byMerchant = new Map<string, number>();
   rows.forEach((t) => byMerchant.set(t.description, (byMerchant.get(t.description) ?? 0) - t.amount));
   const top = [...byMerchant.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
   return (
     <div>
-      <Head eyebrow={formatMonth(month, "MMMM yyyy")} title={cat.name} figure={line ? <Money value={line.actual} /> : undefined} sub={line ? <>of <Money value={line.budget} /> budget</> : undefined} />
+      <Head eyebrow={`${CATEGORY_GROUPS.find((g) => g.value === cat.group)?.label.split(" (")[0] ?? cat.group} · ${formatMonth(month, "MMMM yyyy")}`} title={cat.name} figure={line ? <Money value={line.actual} /> : undefined} sub={line ? <>of <Money value={line.budget} /> budget</> : undefined} />
       {line && (
         <Block>
           <BudgetMeter ratio={line.ratio} />
@@ -777,6 +846,7 @@ export function CategoryInspector({ id }: { id: string }) {
         </Block>
       )}
       <Block title="Where it went">
+        {!top.length && <p className="text-sm text-ink-3">Nothing this month yet.</p>}
         <ul className="space-y-1.5 text-sm">
           {top.map(([name, amt]) => (
             <li key={name} className="flex justify-between gap-3">
@@ -789,8 +859,9 @@ export function CategoryInspector({ id }: { id: string }) {
       <Block>
         <OpenLink href={`/transactions?category=${id}&period=month`}>See {rows.length} transactions</OpenLink>
       </Block>
+      {ws.categories.some((c) => c.id === id) && <RecordActions collection="categories" id={id} />}
     </div>
   );
 }
 
-export { HOLDINGS };
+

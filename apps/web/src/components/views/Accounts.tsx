@@ -2,55 +2,81 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { ChevronRight, Inbox, Lock, Plus } from "lucide-react";
-import {
-  AS_OF,
-  CASH_ACCOUNTS,
-  DATA_START_DATE,
-  accountLedger,
-  getCategory,
-  getGoal,
-  netWorthNow,
-  CARDS,
-  cardStatus,
-} from "@myfinancespace/core/data";
+import { ChevronRight, Inbox, Lock, Pencil, Plus } from "lucide-react";
 import { accountActivity, depositStatus, isDeposit } from "@myfinancespace/core/accounts";
 import { addDays, addMonths, countLabel, formatDate, formatMonth, relativeDays, weekday } from "@myfinancespace/core/format";
-import { useLedger, useUI } from "@/components/workspace/state";
+import { editRecord, useLedger, useUI } from "@/components/workspace/state";
+import { AddButton } from "@/components/records/AddButton";
 import { Money, Pct } from "@/components/ui/money";
 import { DateMark, EmptyState, Facts, Metric, MetricStrip, OccurrenceTag, PageHeader, Progress, Section } from "@/components/ui/primitives";
 import { SegmentBar } from "@/components/charts/SegmentBar";
 import { TrendChart } from "@/components/charts/TrendChart";
 import { TableWrap } from "@/components/ui/table";
 import { cx } from "@/components/ui/cx";
+import { useWorkspace } from "@/components/workspace/data";
+import { MissingRecord } from "@/components/ui/MissingRecord";
+import { EmptyPage } from "@/components/ui/EmptyPage";
+import { Landmark } from "lucide-react";
+import { shareOf } from "@myfinancespace/core/workspace";
+
+/** "2 fixed, 1 recurring" */
+function depositMix(deposits: { kind: string }[]) {
+  const fixed = deposits.filter((d) => d.kind === "fd").length;
+  const recurring = deposits.filter((d) => d.kind === "rd").length;
+  return [fixed && `${fixed} fixed`, recurring && `${recurring} recurring`].filter(Boolean).join(", ") || `${deposits.length} held`;
+}
 
 const KIND: Record<string, string> = { savings: "Savings", current: "Current", cash: "Cash", fd: "Fixed deposit", rd: "Recurring deposit" };
 
 export function AccountsView() {
+  const ws = useWorkspace();
+  if (!ws.cashAccounts.length) {
+    return (
+      <EmptyPage
+        title="Accounts & cash"
+        icon={Landmark}
+        heading="No accounts yet"
+        body="Bank accounts, cash and fixed or recurring deposits appear here with their balances and passbooks."
+        action={<AddButton collection="accounts" label="Add an account" primary />}
+      />
+    );
+  }
+  return <AccountsViewBody />;
+}
+
+function AccountsViewBody() {
+  const ws = useWorkspace();
   const { txns } = useLedger();
   const { inspect, inspector } = useUI();
-  const nw = netWorthNow(txns);
-  const liquid = CASH_ACCOUNTS.filter((a) => a.liquid);
-  const deposits = CASH_ACCOUNTS.filter((a) => !a.liquid);
-  const cardsOwed = CARDS.reduce((s, c) => s + cardStatus(c.id, txns).outstanding, 0);
+  const nw = ws.netWorthNow(txns);
+  const liquid = ws.cashAccounts.filter((a) => a.liquid);
+  const deposits = ws.cashAccounts.filter((a) => !a.liquid);
+  const cardsOwed = ws.cards.reduce((s, c) => s + ws.cardStatus(c.id, txns).outstanding, 0);
   const selected = inspector?.kind === "account" ? inspector.id : null;
-  const balanceOf = (id: string) => accountLedger(id, txns)[0]?.balance ?? CASH_ACCOUNTS.find((a) => a.id === id)!.balance;
+  const balanceOf = (id: string) => ws.accountLedger(id, txns)[0]?.balance ?? ws.cashAccounts.find((a) => a.id === id)!.balance;
 
   return (
     <div>
       <PageHeader
         title="Accounts & cash"
-        meta={`Bank balances, cash and deposits · as of ${formatDate(AS_OF)}`}
+        meta={`Bank balances, cash and deposits · as of ${formatDate(ws.today)}`}
         actions={
-          <button type="button" className="btn btn-primary" onClick={() => inspect({ kind: "new-transaction", id: "new" })}>
-            <Plus size={14} strokeWidth={2.4} aria-hidden /> Add transaction
-          </button>
+          <>
+            <AddButton collection="accounts" label="Add account" />
+            <button type="button" className="btn btn-primary min-h-11 sm:min-h-0" onClick={() => inspect({ kind: "new-transaction", id: "new" })}>
+              <Plus size={14} strokeWidth={2.4} aria-hidden /> Add transaction
+            </button>
+          </>
         }
       />
       <MetricStrip className="mt-4">
-        <Metric label="Cash and deposits" value={<Money value={nw.cash} compact="pref" />} sub={<><Pct value={(nw.cash / nw.netWorth) * 100} /> of net worth</>} />
+        <Metric label="Cash and deposits" value={<Money value={nw.cash} compact="pref" />} sub={<><Pct value={shareOf(nw.cash, nw.netWorth)} /> of net worth</>} />
         <Metric label="Available now" value={<Money value={nw.liquid} compact="pref" />} sub={`${liquid.length} accounts, no lock-in`} />
-        <Metric label="In deposits" value={<Money value={nw.deposits} compact="pref" />} sub="2 fixed, 1 recurring" />
+        <Metric
+          label="In deposits"
+          value={<Money value={nw.deposits} compact="pref" />}
+          sub={deposits.length ? depositMix(deposits) : "No fixed or recurring deposits"}
+        />
         <Metric label="Owed on cards" value={<Money value={cardsOwed} compact="pref" />} sub="Paid from these accounts" href="/liabilities" />
       </MetricStrip>
 
@@ -85,7 +111,7 @@ export function AccountsView() {
             </thead>
             <tbody>
               {liquid.map((a) => {
-                const ledger = accountLedger(a.id, txns);
+                const ledger = ws.accountLedger(a.id, txns);
                 return (
                   <tr key={a.id} data-clickable="true" aria-selected={selected === a.id} onClick={() => inspect({ kind: "account", id: a.id })}>
                     <td>
@@ -134,7 +160,7 @@ export function AccountsView() {
             </thead>
             <tbody>
               {deposits.map((a) => {
-                const soon = depositStatus(a, AS_OF)!.renewalSoon;
+                const soon = depositStatus(a, ws.today)!.renewalSoon;
                 return (
                   <tr key={a.id} data-clickable="true" aria-selected={selected === a.id} onClick={() => inspect({ kind: "account", id: a.id })}>
                     <td>
@@ -142,7 +168,7 @@ export function AccountsView() {
                         {a.name} <span className="font-normal text-ink-3">••{a.mask}</span>
                       </div>
                       <div className="text-xs text-ink-3">
-                        {a.goalId ? <>For {getGoal(a.goalId)?.name.toLowerCase()}</> : a.role}
+                        {a.goalId ? <>For {ws.getGoal(a.goalId)?.name.toLowerCase()}</> : a.role}
                         {a.kind === "rd" && (
                           <>
                             {" "}
@@ -160,7 +186,7 @@ export function AccountsView() {
                     </td>
                     <td>
                       <DateMark date={a.maturityDate!} /> <span className="text-xs text-ink-3">{formatDate(a.maturityDate!, "MMM yyyy").slice(4)}</span>
-                      <div className={cx("text-xs", soon ? "font-semibold text-ink" : "text-ink-3")}>{relativeDays(a.maturityDate!, AS_OF)}{soon && " · decide on renewal"}</div>
+                      <div className={cx("text-xs", soon ? "font-semibold text-ink" : "text-ink-3")}>{relativeDays(a.maturityDate!, ws.today)}{soon && " · decide on renewal"}</div>
                     </td>
                     <td className="r">
                       <Money value={a.maturityAmount!} className="num" />
@@ -177,7 +203,7 @@ export function AccountsView() {
           </table>
         </TableWrap>
         <p className="px-4 py-3 text-xs text-ink-3 md:px-6">
-          Deposit values include interest accrued to {formatDate(AS_OF, "d MMM")}. Breaking a deposit early usually costs 0.5–1% of the rate.
+          Deposit values include interest accrued to {formatDate(ws.today, "d MMM")}. Breaking a deposit early usually costs 0.5–1% of the rate.
         </p>
       </Section>
     </div>
@@ -187,17 +213,23 @@ export function AccountsView() {
 /* ───────────── One account: the passbook ───────────── */
 
 export function AccountDetail({ id }: { id: string }) {
+  const ws = useWorkspace();
+  return ws.getAccount(id) ? <AccountDetailBody id={id} /> : <MissingRecord what="account" />;
+}
+
+function AccountDetailBody({ id }: { id: string }) {
+  const ws = useWorkspace();
   const { txns } = useLedger();
   const { inspect, inspector } = useUI();
   const [range, setRange] = useState<"30" | "90" | "all">("90");
   const [q, setQ] = useState("");
-  const a = CASH_ACCOUNTS.find((x) => x.id === id)!;
+  const a = ws.cashAccounts.find((x) => x.id === id)!;
   const deposit = isDeposit(a);
-  const ledger = accountLedger(id, txns);
+  const ledger = ws.accountLedger(id, txns);
   const balance = deposit ? a.balance : (ledger[0]?.balance ?? a.balance);
-  const since = range === "all" ? "0000" : addDays(AS_OF, -Number(range) + 1);
+  const since = range === "all" ? "0000" : addDays(ws.today, -Number(range) + 1);
   const rows = ledger.filter((r) => r.txn.date >= since && (!q || r.txn.description.toLowerCase().includes(q.toLowerCase())));
-  const last30 = accountActivity(ledger, AS_OF);
+  const last30 = accountActivity(ledger, ws.today);
   const selected = inspector?.kind === "transaction" ? inspector.id : null;
 
   // End-of-week balances for the trend
@@ -206,15 +238,15 @@ export function AccountDetail({ id }: { id: string }) {
     const asc = [...ledger].reverse();
     const opening = asc[0].balance - asc[0].amount;
     // First week ending (Sunday) on or after the ledger starts
-    let cursor = addDays(DATA_START_DATE, (7 - weekday(DATA_START_DATE)) % 7);
+    let cursor = addDays(ws.ledgerStart, (7 - weekday(ws.ledgerStart)) % 7);
     let i = 0;
     let bal = opening;
-    while (cursor <= AS_OF) {
+    while (cursor <= ws.today) {
       while (i < asc.length && asc[i].txn.date <= cursor) bal = asc[i++].balance;
       trend.push({ label: formatDate(cursor, "MMM"), title: `Week ending ${formatDate(cursor, "d MMM")}`, value: bal });
       cursor = addDays(cursor, 7);
     }
-    trend.push({ label: "Now", title: formatDate(AS_OF, "d MMM yyyy"), value: balance });
+    trend.push({ label: "Now", title: formatDate(ws.today, "d MMM yyyy"), value: balance });
   }
 
   return (
@@ -226,12 +258,15 @@ export function AccountDetail({ id }: { id: string }) {
             {a.mask && <span className="ml-2 text-base font-normal text-ink-3">••{a.mask}</span>}
           </span>
         }
-        meta={`${a.institution} · ${KIND[a.kind]} · ${a.role}`}
+        meta={[a.institution, KIND[a.kind], a.role].filter(Boolean).join(" · ")}
         actions={
           <>
             <Link href="/accounts" className="btn">
               All accounts
             </Link>
+            <button type="button" className="btn" onClick={() => inspect(editRecord("accounts", id))}>
+              <Pencil size={14} aria-hidden /> Edit
+            </button>
             {!deposit && (
               <Link href={`/transactions?account=${id}&period=all`} className="btn">
                 Open in ledger
@@ -251,7 +286,7 @@ export function AccountDetail({ id }: { id: string }) {
       ) : (
         <>
           <MetricStrip className="mt-4">
-            <Metric label="Balance" value={<Money value={balance} />} sub={`as of ${formatDate(AS_OF, "d MMM")}`} size="lg" />
+            <Metric label="Balance" value={<Money value={balance} />} sub={`as of ${formatDate(ws.today, "d MMM")}`} size="lg" />
             <Metric label="In, last 30 days" value={<Money value={last30.moneyIn} sign="always" tone="flow" />} sub={countLabel(last30.credits, "credit")} />
             <Metric label="Out, last 30 days" value={<Money value={last30.moneyOut} />} sub={countLabel(last30.debits, "debit")} />
             <Metric label="Interest" value={a.interestRate ? `${a.interestRate}%` : "None"} sub={a.interestRate ? "per year, credited quarterly" : "Cash earns nothing"} />
@@ -301,7 +336,7 @@ export function AccountDetail({ id }: { id: string }) {
                           <span className={cx("block truncate", r.txn.source === "manual" ? "text-pen" : "text-ink")}>{r.txn.description}</span>
                           <span className="block truncate text-xs text-ink-3">{r.txn.method}</span>
                         </td>
-                        <td className="truncate text-ink-2">{getCategory(r.txn.categoryId).name}</td>
+                        <td className="truncate text-ink-2">{ws.getCategory(r.txn.categoryId).name}</td>
                         <td className="r num">{r.amount < 0 ? <Money value={-r.amount} /> : ""}</td>
                         <td className="r num">{r.amount > 0 ? <Money value={r.amount} className="text-green" /> : ""}</td>
                         <td className="r num font-medium">
@@ -323,8 +358,9 @@ export function AccountDetail({ id }: { id: string }) {
 }
 
 function DepositDetail({ id }: { id: string }) {
-  const a = CASH_ACCOUNTS.find((x) => x.id === id)!;
-  const goal = a.goalId ? getGoal(a.goalId) : undefined;
+  const ws = useWorkspace();
+  const a = ws.cashAccounts.find((x) => x.id === id)!;
+  const goal = a.goalId ? ws.getGoal(a.goalId) : undefined;
   const isRd = a.kind === "rd";
   const termMonths = isRd ? a.installmentsTotal! : 12;
   const installments = isRd
@@ -333,14 +369,14 @@ function DepositDetail({ id }: { id: string }) {
         return { n: i + 1, date, paid: i < a.installmentsPaid! };
       })
     : [];
-  const { elapsed, interestSoFar, interestAtMaturity } = depositStatus(a, AS_OF)!;
+  const { elapsed, interestSoFar, interestAtMaturity } = depositStatus(a, ws.today)!;
   return (
     <>
       <MetricStrip className="mt-4">
         <Metric label="Value today" value={<Money value={a.balance} />} sub="Principal plus accrued interest" size="lg" />
         <Metric label="At maturity" value={<Money value={a.maturityAmount!} />} sub={formatDate(a.maturityDate!)} />
         <Metric label="Rate" value={`${a.interestRate}%`} sub={isRd ? "Compounded quarterly" : "Cumulative, paid at maturity"} />
-        <Metric label="Matures" value={relativeDays(a.maturityDate!, AS_OF)} sub={`${termMonths}-month term`} />
+        <Metric label="Matures" value={relativeDays(a.maturityDate!, ws.today)} sub={`${termMonths}-month term`} />
       </MetricStrip>
       <div className="grid gap-px border-b border-rule bg-rule @container lg:grid-cols-2 [&>*]:bg-paper">
         <Section title="Term" bodyClassName="px-4 pb-5 md:px-6">

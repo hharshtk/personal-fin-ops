@@ -1,7 +1,6 @@
 "use client";
 
-import { ChevronRight, Pencil, Plus } from "lucide-react";
-import { AS_OF } from "@myfinancespace/core/data";
+import { ChevronRight, Pencil, Plus, Trash2 } from "lucide-react";
 import { equityActivityLabels, equityPosition, equitySymbol, equityUnits, grantBalances, nativeMoney, orderedEquityActivity, periodSchedule, purchaseCost } from "@myfinancespace/core/employee-equity";
 import { formatDate } from "@myfinancespace/core/format";
 import type { EquityActivity, EquityPlan } from "@myfinancespace/core/types";
@@ -9,9 +8,11 @@ import { useEmployeeEquity, useUI } from "@/components/workspace/state";
 import { Money } from "@/components/ui/money";
 import { Facts, Section, Tag } from "@/components/ui/primitives";
 import { TableWrap } from "@/components/ui/table";
+import { useWorkspace } from "@/components/workspace/data";
 
 function GrantSchedule({ plan }: { plan: Extract<EquityPlan, { kind: "esop" }> }) {
-  const tranches = grantBalances(plan, AS_OF).sort((a, b) => a.vestsOn.localeCompare(b.vestsOn));
+  const ws = useWorkspace();
+  const tranches = grantBalances(plan, ws.today).sort((a, b) => a.vestsOn.localeCompare(b.vestsOn));
   return (
     <Section id="grant-schedule" title="Vesting schedule" className="border-t border-rule">
       <TableWrap label="Scrollable vesting schedule">
@@ -39,10 +40,11 @@ function GrantSchedule({ plan }: { plan: Extract<EquityPlan, { kind: "esop" }> }
 }
 
 function PurchaseSchedule({ plan }: { plan: Extract<EquityPlan, { kind: "espp" }> }) {
+  const ws = useWorkspace();
   return (
     <Section id="purchase-schedule" title="Purchase schedule" className="border-t border-rule">
       <ul>
-        {periodSchedule(plan, AS_OF).map(({ id, scheduledOn, purchase }) => (
+        {periodSchedule(plan, ws.today).map(({ id, scheduledOn, purchase }) => (
           <li key={id} className="flex items-center justify-between gap-3 border-t border-rule px-4 py-2 text-sm md:px-5">
             <span className="num">
               {formatDate(scheduledOn)}
@@ -51,7 +53,7 @@ function PurchaseSchedule({ plan }: { plan: Extract<EquityPlan, { kind: "espp" }
             {purchase
               ? <span className="text-right num">{equityUnits(purchase.shares)} shares
                   <span className="block text-xs text-ink-3">{nativeMoney(purchase.price, plan.currency)} / share</span></span>
-              : <Tag>{scheduledOn < AS_OF ? "Awaiting record" : "Scheduled"}</Tag>}
+              : <Tag>{scheduledOn < ws.today ? "Awaiting record" : "Scheduled"}</Tag>}
           </li>
         ))}
       </ul>
@@ -69,18 +71,25 @@ function activityDetail(record: EquityActivity, currency: string) {
 }
 
 export function EquityPlanInspector({ id }: { id: string }) {
-  const { plans, inputs } = useEmployeeEquity();
-  const { inspect } = useUI();
+  const ws = useWorkspace();
+  const { plans, inputs, deletePlan, savePlan } = useEmployeeEquity();
+  const { inspect, closeInspector, toast } = useUI();
   const plan = plans.find((entry) => entry.id === id);
   if (!plan) return <p className="p-4 text-sm text-ink-3">Plan unavailable.</p>;
+  const remove = () => {
+    deletePlan(plan.id);
+    closeInspector();
+    // Saving the plan again restores it, with everything in it.
+    toast({ message: `${plan.kind === "esop" ? "Grant" : "Offering"} deleted`, action: { label: "Undo", run: () => savePlan(plan) } });
+  };
 
-  const position = equityPosition(plan, inputs, AS_OF);
-  const tranches = plan.kind === "esop" ? grantBalances(plan, AS_OF) : [];
+  const position = equityPosition(plan, inputs, ws.today);
+  const tranches = plan.kind === "esop" ? grantBalances(plan, ws.today) : [];
   const optionTotal = (balance: "unvested" | "exercisable" | "exercised" | "expired") =>
     equityUnits(tranches.reduce((sum, tranche) => sum + tranche[balance], 0));
   const activity = orderedEquityActivity(plan.activity).reverse();
-  const canExercise = tranches.some((t) => t.vestsOn <= AS_OF && t.options > t.exercised);
-  const canPurchase = plan.kind === "espp" && plan.startsOn <= AS_OF && periodSchedule(plan, AS_OF).some((entry) => !entry.purchase);
+  const canExercise = tranches.some((t) => t.vestsOn <= ws.today && t.options > t.exercised);
+  const canPurchase = plan.kind === "espp" && plan.startsOn <= ws.today && periodSchedule(plan, ws.today).some((entry) => !entry.purchase);
   const openActivity = (action: EquityActivity["kind"], recordId?: string) =>
     inspect({ kind: "equity-activity", id, action, recordId }, { push: true });
 
@@ -96,6 +105,9 @@ export function EquityPlanInspector({ id }: { id: string }) {
             <Pencil size={13} aria-hidden /> {plan.kind === "esop" ? "Edit grant" : "Edit offering"}
           </button>
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => inspect({ kind: "equity-inputs", id }, { push: true })}>Prices &amp; FX</button>
+          <button type="button" className="btn btn-sm btn-danger" onClick={remove}>
+            <Trash2 size={13} aria-hidden /> Delete
+          </button>
         </div>
       </div>
 
@@ -137,7 +149,7 @@ export function EquityPlanInspector({ id }: { id: string }) {
       <Section id="equity-history" title="Activity history" className="border-t border-rule">
         <div className="flex flex-wrap gap-2 px-4 pb-3 md:px-5">
           {canExercise && <button type="button" className="btn btn-sm" onClick={() => openActivity("exercise")}><Plus size={14} aria-hidden /> Record exercise</button>}
-          {plan.kind === "espp" && plan.startsOn <= AS_OF && (
+          {plan.kind === "espp" && plan.startsOn <= ws.today && (
             <button type="button" className="btn btn-sm" onClick={() => openActivity("contribution")}><Plus size={14} aria-hidden /> Add contribution</button>
           )}
           {canPurchase && <button type="button" className="btn btn-sm" onClick={() => openActivity("purchase")}><Plus size={14} aria-hidden /> Record purchase</button>}

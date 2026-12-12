@@ -1,29 +1,25 @@
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { CreditCardsView } from "@/components/views/CreditCards";
 import { DetailSkeleton } from "@/components/ui/DetailSkeleton";
-import { CARDS, getCard } from "@myfinancespace/core/data";
 
-export function generateStaticParams() {
-  return CARDS.map((card) => ({ id: card.id }));
-}
+// Workspace screens render in the browser from the signed-in user's records, which
+// WorkspaceDataProvider loads once (useWorkspace). The server can't render them, so
+// instant-navigation validation would only report the page as dropped.
+export const instant = false;
 
-export async function generateMetadata({ params }: PageProps<"/credit-cards/[id]">): Promise<Metadata> {
+// Ids are the user's own records, read in the browser, so every id renders on demand.
+export const metadata: Metadata = { title: "Credit card" };
+
+async function Detail({ params }: { params: PageProps<"/credit-cards/[id]">["params"] }) {
   const { id } = await params;
-  return { title: getCard(id)?.name ?? "Credit cards" };
-}
-
-async function Card({ params }: Pick<PageProps<"/credit-cards/[id]">, "params">) {
-  const { id } = await params;
-  if (!getCard(id)) notFound();
   return <CreditCardsView id={id} />;
 }
 
 export default function Page({ params }: PageProps<"/credit-cards/[id]">) {
   return (
     <Suspense fallback={<DetailSkeleton />}>
-      <Card params={params} />
+      <Detail params={params} />
     </Suspense>
   );
 }

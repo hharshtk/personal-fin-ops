@@ -5,6 +5,7 @@
   "description": "Postgres storage for MyFinanceSpace: Drizzle schema, migrations and repositories. Server-only, and works with any Postgres provider.",
   "exports": {
     ".": "./src/index.ts",
+    "./auth": "./src/auth.ts",
     "./schema": "./src/schema.ts"
   },
   "scripts": {
@@ -19,6 +20,7 @@
   },
   "dependencies": {
     "@myfinancespace/core": "*",
+    "better-auth": "^1.7.28",
     "drizzle-orm": "^0.45.4",
     "pg": "^8.23.1"
   },

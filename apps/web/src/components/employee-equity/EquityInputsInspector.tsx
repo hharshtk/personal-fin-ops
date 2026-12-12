@@ -2,15 +2,16 @@
 
 import { useState, type FormEvent } from "react";
 import { ChevronRight } from "lucide-react";
-import { AS_OF } from "@myfinancespace/core/data";
 import { equitySecurityKey, equitySymbol, equityUnits, latestEquityInput, nativeMoney, validateEquityInput } from "@myfinancespace/core/employee-equity";
 import { formatDate } from "@myfinancespace/core/format";
 import type { EquityMarketInput } from "@myfinancespace/core/types";
 import { useEmployeeEquity, useUI } from "@/components/workspace/state";
 import { Section } from "@/components/ui/primitives";
 import { EquityDate, EquityField, EquityFormFooter, EquityNumber, fieldNumber, fieldText } from "./EquityFields";
+import { useWorkspace } from "@/components/workspace/data";
 
 export function EquityInputsInspector({ id }: { id: string }) {
+  const ws = useWorkspace();
   const { plans, inputs } = useEmployeeEquity();
   const plan = plans.find((entry) => entry.id === id);
   const securities = new Map(plans.map((entry) => [equitySecurityKey(entry), entry]));
@@ -25,7 +26,7 @@ export function EquityInputsInspector({ id }: { id: string }) {
   return (
     <>
       <div className="grid gap-3 px-4 py-4 md:px-5">
-        <p className="text-sm text-ink-2">The dashboard uses the latest entered share price and FX rate dated on or before {formatDate(AS_OF)}.</p>
+        <p className="text-sm text-ink-2">The dashboard uses the latest entered share price and FX rate dated on or before {formatDate(ws.today)}.</p>
         <EquityField label="Input type">
           <select className="select w-full" value={kind} onChange={(event) => setKind(event.target.value as EquityMarketInput["kind"])}>
             <option value="price">Share price</option><option value="fx">FX rate to INR</option>
@@ -57,9 +58,10 @@ export function EquityInputsInspector({ id }: { id: string }) {
 function InputEditor({ kind, inputKey, currency, history }: {
   kind: EquityMarketInput["kind"]; inputKey: string; currency: string; history: EquityMarketInput[];
 }) {
+  const ws = useWorkspace();
   const { saveInput } = useEmployeeEquity();
   const { toast } = useUI();
-  const [entry, setEntry] = useState(() => latestEquityInput(history, kind, inputKey, AS_OF));
+  const [entry, setEntry] = useState(() => latestEquityInput(history, kind, inputKey, ws.today));
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState<string>();
 
@@ -67,7 +69,7 @@ function InputEditor({ kind, inputKey, currency, history }: {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const input = { kind, key: inputKey, date: fieldText(data, "date"), value: fieldNumber(data, "value") };
-    const validation = validateEquityInput(input, AS_OF);
+    const validation = validateEquityInput(input, ws.today);
     setError(validation);
     if (validation) return;
     saveInput(input);
@@ -78,7 +80,7 @@ function InputEditor({ kind, inputKey, currency, history }: {
     <>
       <form key={revision} onSubmit={submit} className="border-y border-rule">
         <div className="grid grid-cols-2 gap-3 px-4 py-4 md:px-5">
-          <EquityDate label="Input date" name="date" value={entry?.date ?? AS_OF} max={AS_OF} />
+          <EquityDate label="Input date" name="date" value={entry?.date ?? ws.today} max={ws.today} />
           <EquityNumber label={kind === "price" ? `Price (${currency})` : `INR per ${currency}`} name="value" value={entry?.value} allowZero={kind === "price"} />
         </div>
         <EquityFormFooter error={error} submit={kind === "price" ? "Save price" : "Save FX rate"} />

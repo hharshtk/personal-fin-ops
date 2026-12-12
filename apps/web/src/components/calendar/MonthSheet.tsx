@@ -2,11 +2,10 @@
 
 import { Check, Repeat2 } from "lucide-react";
 import type { ISODate, MonthKey, Occurrence, Transaction } from "@myfinancespace/core/types";
-import { AS_OF, getCommitment } from "@myfinancespace/core/data";
 import { formatMoney, monthGrid, parts } from "@myfinancespace/core/format";
-import { effectiveStatus } from "@myfinancespace/core/payments";
 import { usePrefs } from "@/components/workspace/state";
 import { cx } from "@/components/ui/cx";
+import { useWorkspace } from "@/components/workspace/data";
 
 /** Bank holidays that matter for payment timing (Karnataka + national), fixed dates only. */
 export const HOLIDAYS: Record<ISODate, string> = {
@@ -58,6 +57,7 @@ export function MonthSheet({
   density?: "compact" | "full";
   weekStart?: 0 | 1;
 }) {
+  const ws = useWorkspace();
   const { prefs } = usePrefs();
   const cells = monthGrid(month, weekStart);
   const names = weekStart === 1 ? ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] : ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -67,7 +67,7 @@ export function MonthSheet({
   const byDay = new Map<ISODate, DayEntry[]>();
   for (const o of occurrences) {
     if (!o.date.startsWith(month)) continue;
-    const e = effectiveStatus(o, paid);
+    const e = ws.effectiveStatus(o, paid);
     const list = byDay.get(o.date) ?? [];
     list.push({ occ: o, ...e });
     byDay.set(o.date, list);
@@ -93,7 +93,7 @@ export function MonthSheet({
           const entries = (byDay.get(date) ?? []).sort((a, b) => rank(a.status) - rank(b.status) || b.occ.amount - a.occ.amount);
           const owes = entries.some((e) => e.status === "due" || e.status === "overdue");
           const overdue = entries.some((e) => e.status === "overdue");
-          const isToday = date === AS_OF;
+          const isToday = date === ws.today;
           const isSel = selected === date;
           const income = incomeByDay.get(date);
           const holiday = HOLIDAYS[date];
@@ -110,7 +110,7 @@ export function MonthSheet({
                 density === "full" ? "min-h-[104px] p-2" : "min-h-[76px] p-1.5",
                 overdue && "bg-red-wash",
                 isSel && "bg-pen-wash ring-2 ring-pen ring-inset",
-                date > AS_OF && !isSel && !overdue && "bg-paper",
+                date > ws.today && !isSel && !overdue && "bg-paper",
               )}
             >
               <button
@@ -125,7 +125,7 @@ export function MonthSheet({
                   className={cx(
                     "daynum grid place-items-center",
                     density === "full" ? "h-8 min-w-8 text-[26px]" : "h-7 min-w-7 text-[22px]",
-                    owes ? "text-red" : date < AS_OF ? "text-ink-2" : "text-ink",
+                    owes ? "text-red" : date < ws.today ? "text-ink-2" : "text-ink",
                     isToday && "pen-ring px-1",
                   )}
                 >
@@ -135,7 +135,7 @@ export function MonthSheet({
               </div>
               <ul className="relative z-[1] mt-1 space-y-px">
                 {entries.slice(0, max).map(({ occ, status }) => {
-                  const c = getCommitment(occ.commitmentId)!;
+                  const c = ws.getCommitment(occ.commitmentId)!;
                   return (
                     <li key={occ.id}>
                       <button

@@ -2,58 +2,84 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { ChevronRight } from "lucide-react";
-import {
-  AS_OF,
-  CARDS,
-  LOANS,
-  OCCURRENCES,
-  cardStatus,
-  entityHref,
-  getAsset,
-  getCommitment,
-  ledgerAccountShort,
-  loanSchedule,
-  loanStatus,
-  netWorthNow,
-  remainingBillAmount,
-} from "@myfinancespace/core/data";
+import { CalendarPlus, ChevronRight, Pencil } from "lucide-react";
 import { diffDays, durationLabel, formatDate, relativeDays } from "@myfinancespace/core/format";
-import { useLedger, useUI } from "@/components/workspace/state";
+import { editRecord, useLedger, useUI } from "@/components/workspace/state";
+import { AddButton } from "@/components/records/AddButton";
+import { emiBill } from "@/components/records/specs";
 import { usePayOccurrence } from "@/components/workspace/actions";
-import { effectiveStatus } from "@myfinancespace/core/payments";
 import { Money, Pct } from "@/components/ui/money";
 import { BudgetMeter, DateMark, Facts, Metric, MetricStrip, OccurrenceTag, PageHeader, Progress, Section, Tag } from "@/components/ui/primitives";
 import { SegmentBar } from "@/components/charts/SegmentBar";
 import { Columns } from "@/components/charts/Columns";
 import { TableWrap } from "@/components/ui/table";
 import { cx } from "@/components/ui/cx";
+import { entityHref, shareOf } from "@myfinancespace/core/workspace";
+import { useWorkspace } from "@/components/workspace/data";
+import { MissingRecord } from "@/components/ui/MissingRecord";
+import { EmptyPage } from "@/components/ui/EmptyPage";
+import { HandCoins } from "lucide-react";
 
-const TAKE_HOME = 246800;
 
 export function LiabilitiesView() {
+  const ws = useWorkspace();
+  if (!ws.loans.length && !ws.cards.length) {
+    return (
+      <EmptyPage
+        title="Loans & credit"
+        icon={HandCoins}
+        heading="Nothing owed yet"
+        body="Loans and credit cards appear here with what is outstanding, the next EMI and the repayment schedule."
+        action={
+          <>
+            <AddButton collection="loans" label="Add a loan" primary />
+            <AddButton collection="cards" label="Add a credit card" />
+          </>
+        }
+      />
+    );
+  }
+  return <LiabilitiesViewBody />;
+}
+
+function LiabilitiesViewBody() {
+  const ws = useWorkspace();
   const { txns, paidOccurrences } = useLedger();
   const { inspect, inspector } = useUI();
   const pay = usePayOccurrence();
-  const nw = netWorthNow(txns);
-  const loans = LOANS.map((l) => loanStatus(l.id));
-  const cards = CARDS.map((c) => cardStatus(c.id, txns));
-  const emis = LOANS.reduce((s, l) => s + l.emi, 0);
+  const nw = ws.netWorthNow(txns);
+  const loans = ws.loans.map((l) => ws.loanStatus(l.id));
+  const cards = ws.cards.map((c) => ws.cardStatus(c.id, txns));
+  const emis = ws.loans.reduce((s, l) => s + l.emi, 0);
+  const takeHome = ws.monthlyTakeHome(txns);
   const dues = cards.reduce((s, c) => s + c.outstanding, 0);
   const selected = inspector?.kind === "loan" || inspector?.kind === "card" ? inspector.id : null;
-  const upcoming = OCCURRENCES.filter((o) => {
-    const c = getCommitment(o.commitmentId)!;
-    return (c.kind === "emi" || c.kind === "card") && o.date >= AS_OF && diffDays(o.date, AS_OF) <= 31;
+  const upcoming = ws.occurrences.filter((o) => {
+    const c = ws.getCommitment(o.commitmentId)!;
+    return (c.kind === "emi" || c.kind === "card") && o.date >= ws.today && diffDays(o.date, ws.today) <= 31;
   });
 
   return (
     <div>
-      <PageHeader title="Loans & credit" meta="Everything you owe, what it costs each month, and when it ends" />
+      <PageHeader
+        title="Loans & credit"
+        meta="Everything you owe, what it costs each month, and when it ends"
+        actions={
+          <>
+            <AddButton collection="cards" label="Add card" />
+            <AddButton collection="loans" label="Add loan" primary />
+          </>
+        }
+      />
       <MetricStrip className="mt-4">
-        <Metric label="Total owed" value={<Money value={nw.liabilities} compact="pref" />} sub={`${LOANS.length} loans and ${CARDS.length} cards`} size="lg" />
-        <Metric label="EMIs each month" value={<Money value={emis} />} sub={<><Pct value={(emis / TAKE_HOME) * 100} decimals={0} /> of take-home pay</>} />
+        <Metric label="Total owed" value={<Money value={nw.liabilities} compact="pref" />} sub={`${ws.loans.length} loans and ${ws.cards.length} cards`} size="lg" />
+        <Metric
+          label="EMIs each month"
+          value={<Money value={emis} />}
+          sub={takeHome ? <><Pct value={shareOf(emis, takeHome)} decimals={0} /> of take-home pay</> : `${ws.loans.length} ${ws.loans.length === 1 ? "loan" : "loans"}`}
+        />
         <Metric label="Owed on cards" value={<Money value={dues} />} href="/credit-cards" sub="Open credit cards" />
-        <Metric label="Debt to assets" value={<Pct value={(nw.liabilities / nw.assets) * 100} decimals={0} />} sub="Liabilities as a share of assets" />
+        <Metric label="Debt to assets" value={<Pct value={shareOf(nw.liabilities, nw.assets)} decimals={0} />} sub="Liabilities as a share of assets" />
       </MetricStrip>
 
       <Section title="What you owe" meta="by loan and card" bodyClassName="px-4 pb-5 md:px-6">
@@ -67,7 +93,7 @@ export function LiabilitiesView() {
         />
       </Section>
 
-      <Section title="Loans" meta={`${LOANS.length} active`} className="border-t border-rule">
+      <Section title="Loans" meta={`${ws.loans.length} active`} className="border-t border-rule">
         <TableWrap>
           <table className="tbl min-w-[920px]">
             <thead>
@@ -91,7 +117,7 @@ export function LiabilitiesView() {
                     <div className="font-medium text-ink">{s.loan.name}</div>
                     <div className="text-xs text-ink-3">
                       {s.loan.lender}
-                      {s.loan.assetId && <> · {getAsset(s.loan.assetId)?.name}</>}
+                      {s.loan.assetId && <> · {ws.getAsset(s.loan.assetId)?.name}</>}
                     </div>
                   </td>
                   <td className="r num text-ink-2">
@@ -142,8 +168,8 @@ export function LiabilitiesView() {
             </thead>
             <tbody>
               {cards.map((s) => {
-                const occ = OCCURRENCES.find((o) => o.commitmentId === s.commitment?.id && o.date === s.lastStatement?.due);
-                const eff = occ ? effectiveStatus(occ, paidOccurrences) : undefined;
+                const occ = ws.occurrences.find((o) => o.commitmentId === s.commitment?.id && o.date === s.lastStatement?.due);
+                const eff = occ ? ws.effectiveStatus(occ, paidOccurrences) : undefined;
                 return (
                   <tr key={s.card.id} data-clickable="true" aria-selected={selected === s.card.id} onClick={() => inspect({ kind: "card", id: s.card.id })}>
                     <td>
@@ -151,7 +177,7 @@ export function LiabilitiesView() {
                         {s.card.name} <span className="font-normal text-ink-3">••{s.card.mask}</span>
                       </div>
                       <div className="text-xs text-ink-3">
-                        {s.card.institution} · {s.card.autopayFrom ? `autopay from ${ledgerAccountShort(s.card.autopayFrom)}` : "paid manually"}
+                        {s.card.institution} · {s.card.autopayFrom ? `autopay from ${ws.ledgerAccountShort(s.card.autopayFrom)}` : "paid manually"}
                       </div>
                     </td>
                     <td className="r num text-ink-2">
@@ -192,17 +218,17 @@ export function LiabilitiesView() {
       <Section title="Payments in the next 30 days" className="border-t border-rule" bodyClassName="pb-3">
         <ul>
           {upcoming.map((o) => {
-            const c = getCommitment(o.commitmentId)!;
-            const eff = effectiveStatus(o, paidOccurrences);
+            const c = ws.getCommitment(o.commitmentId)!;
+            const eff = ws.effectiveStatus(o, paidOccurrences);
             return (
               <li key={o.id} className="flex items-center gap-4 border-t border-rule px-4 py-2 first:border-t-0 md:px-6">
                 <DateMark date={o.date} tone={eff.status === "due" || eff.status === "overdue" ? "due" : "default"} className="w-[52px]" />
                 <button type="button" className="min-w-0 flex-1 truncate text-left text-sm hover:text-pen hover:underline" onClick={() => inspect({ kind: "commitment", id: o.id })}>
                   {c.name}
-                  <span className="ml-2 text-xs text-ink-3">from {ledgerAccountShort(c.payFromId)}</span>
+                  <span className="ml-2 text-xs text-ink-3">from {ws.ledgerAccountShort(c.payFromId)}</span>
                 </button>
-                <span className="hidden text-xs text-ink-3 sm:block">{relativeDays(o.date, AS_OF)}</span>
-                <Money value={eff.status === "paid" ? o.amount : remainingBillAmount(o, txns)} className={cx("num w-24 text-right text-sm font-semibold", eff.status === "paid" && "struck")} />
+                <span className="hidden text-xs text-ink-3 sm:block">{relativeDays(o.date, ws.today)}</span>
+                <Money value={eff.status === "paid" ? o.amount : ws.remainingBillAmount(o, txns)} className={cx("num w-24 text-right text-sm font-semibold", eff.status === "paid" && "struck")} />
                 <span className="w-24 text-right">
                   {eff.status === "due" ? (
                     <button type="button" className="btn btn-sm h-6 px-2" onClick={() => pay(o)}>
@@ -224,16 +250,22 @@ export function LiabilitiesView() {
 /* ───────────── Loan detail ───────────── */
 
 export function LoanDetail({ id }: { id: string }) {
+  const ws = useWorkspace();
+  return ws.getLoan(id) ? <LoanDetailBody id={id} /> : <MissingRecord what="loan" />;
+}
+
+function LoanDetailBody({ id }: { id: string }) {
+  const ws = useWorkspace();
   const { txns } = useLedger();
   const { inspect } = useUI();
   const [full, setFull] = useState(false);
-  const s = loanStatus(id);
+  const s = ws.loanStatus(id);
   const loan = s.loan;
-  const rows = loanSchedule(id);
-  const nextIdx = rows.findIndex((r) => r.date > AS_OF);
+  const rows = ws.loanSchedule(id);
+  const nextIdx = rows.findIndex((r) => r.date > ws.today);
   const visible = full ? rows : rows.slice(Math.max(0, nextIdx - 3), nextIdx + 12);
-  const asset = loan.assetId ? getAsset(loan.assetId) : undefined;
-  const thisYear = AS_OF.slice(0, 4);
+  const asset = loan.assetId ? ws.getAsset(loan.assetId) : undefined;
+  const thisYear = ws.today.slice(0, 4);
   const years = new Map<string, { principal: number; interest: number }>();
   rows.forEach((r) => {
     const y = r.date.slice(0, 4);
@@ -250,14 +282,24 @@ export function LoanDetail({ id }: { id: string }) {
         title={loan.name}
         meta={`${loan.lender}${loan.mask ? ` · ${loan.mask}` : ""} · ${loan.rateType === "Interest-free" ? "interest-free" : `${loan.rate}% ${loan.rateType.toLowerCase()}`}`}
         actions={
-          <Link href="/liabilities" className="btn">
-            All loans & cards
-          </Link>
+          <>
+            <Link href="/liabilities" className="btn">
+              All loans & cards
+            </Link>
+            {!ws.commitments.some((c) => c.link?.kind === "loan" && c.link.id === id) && s.next && (
+              <button type="button" className="btn" onClick={() => inspect(emiBill(loan, ws))}>
+                <CalendarPlus size={14} aria-hidden /> Add EMI to bills
+              </button>
+            )}
+            <button type="button" className="btn" onClick={() => inspect(editRecord("loans", id))}>
+              <Pencil size={14} aria-hidden /> Edit
+            </button>
+          </>
         }
       />
       <MetricStrip className="mt-4">
         <Metric label="Outstanding" value={<Money value={s.outstanding} />} sub={<>of <Money value={loan.principal} /> borrowed</>} size="lg" />
-        <Metric label="EMI" value={<Money value={loan.emi} />} sub={`on the ${loan.emiDay}th from ${ledgerAccountShort(loan.debitAccountId)}`} />
+        <Metric label="EMI" value={<Money value={loan.emi} />} sub={`on day ${loan.emiDay} from ${ws.ledgerAccountShort(loan.debitAccountId)}`} />
         <Metric label="Installments" value={`${s.paidCount} / ${s.paidCount + s.remainingCount}`} sub={`${durationLabel(s.remainingCount)} left · ends ${formatDate(s.endDate, "MMM yyyy")}`} />
         <Metric label="Interest" value={<Money value={s.interestPaid} compact="pref" />} sub={<>paid so far · <Money value={s.interestRemaining} compact /> to come</>} />
       </MetricStrip>
@@ -290,9 +332,9 @@ export function LoanDetail({ id }: { id: string }) {
           <Facts
             className="mt-4"
             items={[
-              ["Next EMI", s.next ? `${formatDate(s.next.date)} (${relativeDays(s.next.date, AS_OF)})` : "Closed"],
+              ["Next EMI", s.next ? `${formatDate(s.next.date)} (${relativeDays(s.next.date, ws.today)})` : "Closed"],
               ["Rate type", loan.rateType],
-              ["Paid from", ledgerAccountShort(loan.debitAccountId)],
+              ["Paid from", ws.ledgerAccountShort(loan.debitAccountId)],
               ["Financed", asset ? asset.name : "—"],
             ]}
           />
@@ -329,7 +371,7 @@ export function LoanDetail({ id }: { id: string }) {
             </thead>
             <tbody className="num">
               {visible.map((r, i) => {
-                const paid = r.date <= AS_OF;
+                const paid = r.date <= ws.today;
                 const isNext = rows.indexOf(r) === nextIdx;
                 return (
                   <tr key={r.n} className={cx(isNext && "bg-pen-wash")}>
@@ -356,7 +398,7 @@ export function LoanDetail({ id }: { id: string }) {
             </tbody>
           </table>
         </TableWrap>
-        <p className="px-4 py-3 text-xs text-ink-3 md:px-6">Schedule assumes today&apos;s rate holds{loan.rateType === "Floating" ? "; a repo-rate change resets it" : ""}. Demonstration figures.</p>
+        <p className="px-4 py-3 text-xs text-ink-3 md:px-6">Schedule assumes today&apos;s rate holds{loan.rateType === "Floating" ? "; a repo-rate change resets it" : ""}.</p>
       </Section>
 
       {emiTxns.length > 0 && (
@@ -367,7 +409,7 @@ export function LoanDetail({ id }: { id: string }) {
                 <button type="button" onClick={() => inspect({ kind: "transaction", id: t.id })} className="flex w-full items-center gap-3 border-t border-rule px-4 py-1.5 text-left first:border-t-0 hover:bg-paper-2 md:px-6">
                   <DateMark date={t.date} className="w-[52px]" />
                   <span className="flex-1 truncate text-sm">{t.description}</span>
-                  <span className="text-xs text-ink-3">{ledgerAccountShort(t.accountId)}</span>
+                  <span className="text-xs text-ink-3">{ws.ledgerAccountShort(t.accountId)}</span>
                   <Money value={t.amount} className="num w-24 text-right text-sm" />
                 </button>
               </li>

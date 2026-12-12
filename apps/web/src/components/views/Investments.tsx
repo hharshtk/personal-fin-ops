@@ -5,27 +5,55 @@ import Link from "next/link";
 import { BriefcaseBusiness } from "lucide-react";
 import { useEffect } from "react";
 import type { AssetClass } from "@myfinancespace/core/types";
-import { AS_OF, AS_OF_MONTH, ASSET_CLASSES, HOLDINGS, SIPS, getGoal, getHolding, ledgerAccountShort, portfolioSummary } from "@myfinancespace/core/data";
-import { addMonths, formatDate, parts } from "@myfinancespace/core/format";
+import { addMonths, countLabel, formatDate, parts } from "@myfinancespace/core/format";
 import { useUI } from "@/components/workspace/state";
+import { AddButton } from "@/components/records/AddButton";
 import { Money, Pct } from "@/components/ui/money";
 import { DateMark, Metric, MetricStrip, PageHeader, Section } from "@/components/ui/primitives";
 import { SegmentBar } from "@/components/charts/SegmentBar";
 import { SortTh, TableWrap, useSort } from "@/components/ui/table";
 import { cx } from "@/components/ui/cx";
+import { ASSET_CLASSES, shareOf } from "@myfinancespace/core/workspace";
+import { useWorkspace } from "@/components/workspace/data";
+import { EmptyPage } from "@/components/ui/EmptyPage";
+import { TrendingUp } from "lucide-react";
 
 export function InvestmentsView() {
+  const ws = useWorkspace();
+  if (!ws.holdings.length) {
+    return (
+      <EmptyPage
+        title="Investments"
+        icon={TrendingUp}
+        heading="No investments yet"
+        body="Mutual funds, shares, gold, bonds and retirement savings such as EPF, PPF and NPS appear here with their value and gains. ESOPs and ESPPs from your employer go under Employee equity."
+        action={
+          <>
+            <AddButton collection="holdings" label="Add an investment" primary />
+            <Link href="/employee-equity" className="btn min-h-11 sm:min-h-0">
+              <BriefcaseBusiness size={15} aria-hidden /> Employee equity
+            </Link>
+          </>
+        }
+      />
+    );
+  }
+  return <InvestmentsViewBody />;
+}
+
+function InvestmentsViewBody() {
+  const ws = useWorkspace();
   const params = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
   const { inspect, inspector } = useUI();
   const cls = (params.get("class") ?? "all") as AssetClass | "all";
   const focus = params.get("h");
-  const p = portfolioSummary();
+  const p = ws.portfolioSummary();
 
   useEffect(() => {
-    if (focus && getHolding(focus)) inspect({ kind: "holding", id: focus });
-  }, [focus, inspect]);
+    if (focus && ws.getHolding(focus)) inspect({ kind: "holding", id: focus });
+  }, [focus, inspect, ws]);
 
   const setClass = (c: string) => {
     const next = new URLSearchParams(params.toString());
@@ -35,7 +63,7 @@ export function InvestmentsView() {
     router.replace(`${pathname}${next.size ? `?${next}` : ""}`, { scroll: false });
   };
 
-  const rows = HOLDINGS.filter((h) => cls === "all" || h.assetClass === cls);
+  const rows = ws.holdings.filter((h) => cls === "all" || h.assetClass === cls);
   const { sorted, sort, toggle } = useSort(
     rows,
     {
@@ -43,7 +71,7 @@ export function InvestmentsView() {
       current: (h) => h.current,
       invested: (h) => h.invested,
       gain: (h) => h.current - h.invested,
-      gainPct: (h) => (h.current - h.invested) / h.invested,
+      gainPct: (h) => (h.invested ? (h.current - h.invested) / h.invested : 0),
       xirr: (h) => h.xirr ?? 0,
       weight: (h) => h.current,
     },
@@ -51,17 +79,22 @@ export function InvestmentsView() {
   );
   const sub = rows.reduce((a, h) => ({ inv: a.inv + h.invested, cur: a.cur + h.current }), { inv: 0, cur: 0 });
   const selected = inspector?.kind === "holding" ? inspector.id : null;
-  const nextSip = (day: number) => (parts(AS_OF).d < day ? `${AS_OF_MONTH}-${String(day).padStart(2, "0")}` : addMonths(`${AS_OF_MONTH}-01`, 1, day));
+  const nextSip = (day: number) => (parts(ws.today).d < day ? `${ws.month}-${String(day).padStart(2, "0")}` : addMonths(`${ws.month}-01`, 1, day));
 
   return (
     <div>
-      <PageHeader title="Investments" meta={`Market-linked and retirement holdings · prices as of ${formatDate(AS_OF)} close`}
-        actions={<Link href="/employee-equity" className="btn"><BriefcaseBusiness size={15} aria-hidden /> Employee equity</Link>} />
+      <PageHeader title="Investments" meta={`Market-linked and retirement holdings · prices as of ${formatDate(ws.today)} close`}
+        actions={
+          <>
+            <Link href="/employee-equity" className="btn"><BriefcaseBusiness size={15} aria-hidden /> Employee equity</Link>
+            <AddButton collection="holdings" label="Add investment" primary />
+          </>
+        } />
       <MetricStrip className="mt-4">
-        <Metric label="Current value" value={<Money value={p.current} compact="pref" />} sub={`${HOLDINGS.length} holdings on 5 platforms`} size="lg" />
+        <Metric label="Current value" value={<Money value={p.current} compact="pref" />} sub={`${countLabel(ws.holdings.length, "holding")} on ${countLabel(new Set(ws.holdings.map((h) => h.platform)).size, "platform")}`} size="lg" />
         <Metric label="Invested" value={<Money value={p.invested} compact="pref" />} sub="Cost of units still held" />
-        <Metric label="Unrealised gain" value={<Money value={p.gain} compact="pref" sign="always" tone="gain" />} sub={<Pct value={(p.gain / p.invested) * 100} sign tone="gain" />} />
-        <Metric label="Portfolio XIRR" value={`${p.xirr.toFixed(1)}%`} sub="Annualised, since 2016" />
+        <Metric label="Unrealised gain" value={<Money value={p.gain} compact="pref" sign="always" tone="gain" />} sub={<Pct value={shareOf(p.gain, p.invested)} sign tone="gain" />} />
+        <Metric label="Portfolio XIRR" value={p.xirr === undefined ? "—" : `${p.xirr.toFixed(1)}%`} sub={p.xirr === undefined ? "Not calculated yet" : "Annualised, since 2016"} />
         <Metric label="Last session" value={<Money value={p.dayChange} compact="pref" sign="always" tone="gain" />} sub="Market-linked holdings" />
       </MetricStrip>
 
@@ -96,20 +129,20 @@ export function InvestmentsView() {
                     <Money value={c.current} compact />
                   </td>
                   <td className="hidden py-1.5 text-right sm:table-cell">
-                    <Pct value={(c.gain / c.invested) * 100} sign tone="gain" />
+                    <Pct value={shareOf(c.gain, c.invested)} sign tone="gain" />
                   </td>
                   <td className="py-1.5 text-right text-ink-2">
-                    <Pct value={(c.current / p.current) * 100} />
+                    <Pct value={shareOf(c.current, p.current)} />
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </Section>
-        <Section className="lg:col-span-5" title="Monthly contributions" meta={`${SIPS.length} active · ₹${SIPS.reduce((s, x) => s + x.amount, 0).toLocaleString("en-IN")} a month`} bodyClassName="pb-3">
+        <Section className="lg:col-span-5" title="Monthly contributions" meta={`${ws.sips.length} active · ₹${ws.sips.reduce((s, x) => s + x.amount, 0).toLocaleString("en-IN")} a month`} bodyClassName="pb-3">
           <ul>
-            {SIPS.map((s) => {
-              const hd = getHolding(s.holdingId)!;
+            {ws.sips.map((s) => {
+              const hd = ws.getHolding(s.holdingId)!;
               const next = nextSip(s.day);
               return (
                 <li key={s.id} className="border-t border-rule first:border-t-0">
@@ -118,7 +151,7 @@ export function InvestmentsView() {
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm text-ink">{hd.name}</span>
                       <span className="block text-xs text-ink-3">
-                        {s.kind} on the {s.day}th · from {ledgerAccountShort(s.debitAccountId)} · since {formatDate(s.startedOn, "MMM yyyy")}
+                        {s.kind} on the {s.day}th · from {ws.ledgerAccountShort(s.debitAccountId)} · since {formatDate(s.startedOn, "MMM yyyy")}
                       </span>
                     </span>
                     <Money value={s.amount} className="num text-sm font-semibold" />
@@ -136,7 +169,7 @@ export function InvestmentsView() {
           {[{ id: "all", name: "All holdings" }, ...ASSET_CLASSES].map((c) => (
             <button key={c.id} type="button" role="tab" aria-selected={cls === c.id} className="tab" onClick={() => setClass(c.id)}>
               {c.id === "retirement" ? "Retirement" : c.name}
-              <span className="ml-1.5 text-xs text-ink-3">{c.id === "all" ? HOLDINGS.length : HOLDINGS.filter((h) => h.assetClass === c.id).length}</span>
+              <span className="ml-1.5 text-xs text-ink-3">{c.id === "all" ? ws.holdings.length : ws.holdings.filter((h) => h.assetClass === c.id).length}</span>
             </button>
           ))}
         </div>
@@ -182,7 +215,7 @@ export function InvestmentsView() {
                     </div>
                     <div className="truncate pl-4 text-xs text-ink-3">
                       {h.type} · {h.platform}
-                      {h.goalId && <> · {getGoal(h.goalId)?.name}</>}
+                      {h.goalId && <> · {ws.getGoal(h.goalId)?.name}</>}
                     </div>
                   </td>
                   <td className="r num hidden text-ink-2 @5xl:table-cell">{h.units !== undefined ? h.units.toLocaleString("en-IN", { maximumFractionDigits: 2 }) : "—"}</td>
@@ -197,12 +230,12 @@ export function InvestmentsView() {
                   <td className="r num">
                     <Money value={gain} sign="always" tone="gain" />
                     <div className="text-xs">
-                      <Pct value={(gain / h.invested) * 100} sign tone="gain" />
+                      <Pct value={shareOf(gain, h.invested)} sign tone="gain" />
                     </div>
                   </td>
                   <td className="r num hidden text-ink-2 @3xl:table-cell">{h.xirr !== undefined ? `${h.xirr.toFixed(1)}%` : "—"}</td>
                   <td className="r num text-ink-2">
-                    <Pct value={(h.current / p.current) * 100} />
+                    <Pct value={shareOf(h.current, p.current)} />
                   </td>
                 </tr>
               );
@@ -223,14 +256,14 @@ export function InvestmentsView() {
               </td>
               <td className="hidden border-t border-rule-2 @3xl:table-cell" />
               <td className="r num border-t border-rule-2 px-2.5 pr-4 text-ink-2 md:pr-6">
-                <Pct value={(sub.cur / p.current) * 100} />
+                <Pct value={shareOf(sub.cur, p.current)} />
               </td>
             </tr>
           </tfoot>
         </table>
       </TableWrap>
       <p className="px-4 py-3 text-xs text-ink-3 md:px-6">
-        Bank balances, deposits and physical gold are not investments here; they appear under Accounts and Net worth so nothing is counted twice. Prices are fixed demonstration values; no market data is fetched.
+        Bank balances, deposits and physical gold are not investments here; they appear under Accounts and Net worth so nothing is counted twice. Prices are as recorded; no market data is fetched.
       </p>
     </div>
   );

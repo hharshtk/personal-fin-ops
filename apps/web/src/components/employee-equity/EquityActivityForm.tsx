@@ -1,12 +1,12 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { AS_OF } from "@myfinancespace/core/data";
 import { EQUITY_MAX_UNITS, equityActivityLabels, equityUnits, grantBalances, nativeMoney, periodSchedule, validateEquityPlan } from "@myfinancespace/core/employee-equity";
 import { formatDate } from "@myfinancespace/core/format";
 import type { EquityActivity, EquityPlan } from "@myfinancespace/core/types";
 import { useEmployeeEquity, useUI } from "@/components/workspace/state";
 import { EquityDate, EquityField, EquityFormFooter, EquityNumber, fieldNumber, fieldText, newEquityId } from "./EquityFields";
+import { useWorkspace } from "@/components/workspace/data";
 
 type Action = EquityActivity["kind"];
 const actionTitles: Record<Action, string> = {
@@ -35,15 +35,16 @@ export function EquityActivityForm({ id, action, recordId }: { id: string; actio
 }
 
 function ActivityFields({ plan, action, record }: { plan: EquityPlan; action: Action; record?: EquityActivity }) {
+  const ws = useWorkspace();
   const { savePlan } = useEmployeeEquity();
   const { inspectorBack, toast } = useUI();
   const [error, setError] = useState<string>();
-  const tranches = plan.kind === "esop" && action === "exercise" ? grantBalances(plan, AS_OF).filter((t) =>
-    (t.vestsOn <= AS_OF && t.options > t.exercised) || (record?.kind === "exercise" && record.trancheId === t.id)) : [];
+  const tranches = plan.kind === "esop" && action === "exercise" ? grantBalances(plan, ws.today).filter((t) =>
+    (t.vestsOn <= ws.today && t.options > t.exercised) || (record?.kind === "exercise" && record.trancheId === t.id)) : [];
   const tranche = tranches.find((entry) => entry.exercisable > 0) ?? tranches.at(-1);
-  const purchaseDates = plan.kind === "espp" && action === "purchase" ? periodSchedule(plan, AS_OF).filter((entry) =>
+  const purchaseDates = plan.kind === "espp" && action === "purchase" ? periodSchedule(plan, ws.today).filter((entry) =>
     !entry.purchase || (record?.kind === "purchase" && record.purchaseDateId === entry.id)) : [];
-  let initialDate = AS_OF;
+  let initialDate = ws.today;
   if (tranche && tranche.expiresOn < initialDate) initialDate = tranche.expiresOn;
   if (plan.kind === "espp" && action !== "sale" && plan.endsOn < initialDate) initialDate = plan.endsOn;
   if (purchaseDates[0] && purchaseDates[0].scheduledOn < initialDate) initialDate = purchaseDates[0].scheduledOn;
@@ -70,7 +71,7 @@ function ActivityFields({ plan, action, record }: { plan: EquityPlan; action: Ac
         break;
     }
     const updated = withActivity(plan, activity);
-    const validation = validateEquityPlan(updated, AS_OF);
+    const validation = validateEquityPlan(updated, ws.today);
     setError(validation);
     if (validation) return;
     savePlan(updated);
@@ -106,7 +107,7 @@ function ActivityFields({ plan, action, record }: { plan: EquityPlan; action: Ac
             </select>
           </EquityField>
         )}
-        <EquityDate label={action === "purchase" ? "Actual purchase date" : "Date"} name="date" value={record?.date ?? initialDate} max={AS_OF} />
+        <EquityDate label={action === "purchase" ? "Actual purchase date" : "Date"} name="date" value={record?.date ?? initialDate} max={ws.today} />
         {action === "exercise" && <EquityNumber label="Options exercised" name="options" value={record?.kind === "exercise" ? record.options : undefined} max={EQUITY_MAX_UNITS} whole />}
         {(action === "purchase" || action === "sale") && (
           <EquityNumber label={action === "purchase" ? "Shares received" : "Shares sold"} name="shares"
