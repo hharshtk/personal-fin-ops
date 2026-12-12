@@ -5,7 +5,7 @@ import type { ISODate } from "./types";
  * Contract for `transcriptions.create`: POST /api/v1/transcriptions.
  *
  * Request: multipart/form-data with a file field, `audio`, and an optional
- * text field, `model` (a `TRANSCRIPTION_MODELS` id; defaults to
+ * text field, `model` (a `TRANSCRIPTION_MODELS` id or `GEMINI_TRANSCRIBE_MODEL_ID`; defaults to
  * `TRANSCRIPTION_DEFAULT_MODEL`, or the first model the server can run).
  * Response 200: `Transcription`. Errors: `ApiErrorBody` whose code is a
  * `TranscriptionErrorCode`.
@@ -18,6 +18,8 @@ export interface Transcription {
   text: string;
   /** The model that produced the text. */
   model: string;
+  /** BCP-47 language codes, when reported by the provider. */
+  languageCodes?: string[];
   /** What the service billed for this clip, when it reports it (AI Gateway does). */
   cost?: PreciseMoney;
   /** The clip's cost at list price, for services that don't report a bill (Groq). */
@@ -96,6 +98,10 @@ export const TRANSCRIPTION_MODELS: readonly TranscriptionModel[] = [
 ];
 
 export const TRANSCRIPTION_DEFAULT_MODEL = "groq/whisper-large-v3-turbo";
+
+/** Explicit opt-in for the transcription test page, outside the chat model picker. */
+export const GEMINI_TRANSCRIBE_MODEL = "gemini-transcribe-1";
+export const GEMINI_TRANSCRIBE_MODEL_ID = `google/${GEMINI_TRANSCRIBE_MODEL}`;
 
 /**
  * A clip's cost at list price, for services that don't report what they

@@ -18,6 +18,7 @@ import { useAccount, useWorkspace } from "@/components/workspace/data";
 import type { Workspace } from "@myfinancespace/core/workspace";
 
 function crumbFor(pathname: string, ws: Workspace): { label: string; href?: string }[] {
+  if (pathname === "/transcribe") return [{ label: "Voice transcription" }];
   const nav = activeNav(pathname);
   if (!nav) return [{ label: "Not found" }];
   const crumbs: { label: string; href?: string }[] = [{ label: nav.label, href: nav.href }];

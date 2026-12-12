@@ -20,6 +20,12 @@ const RECORDING_BITRATE = 64_000;
 
 export type DictationState = "idle" | "starting" | "recording" | "transcribing";
 
+interface DictationMetrics {
+  clip: Blob;
+  durationMs: number;
+  requestMs: number;
+}
+
 /** Words for server codes (TranscriptionErrorCode) and for failures on this device. */
 const errorMessages: Record<string, string> = {
   insecure_context: "Voice input needs a secure connection. Open the app over HTTPS or on localhost.",
@@ -44,6 +50,7 @@ interface Session {
   controller: AbortController;
   stream?: MediaStream;
   recorder?: MediaRecorder;
+  startedAt?: number;
 }
 
 function release(session: Session) {
@@ -80,6 +87,9 @@ function readTranscription(payload: unknown, model: string): Transcription | nul
   const result: Transcription = { text: payload.text, model: typeof fields.model === "string" ? fields.model : model };
   const cost = readMoney(fields.cost);
   const estimatedCost = readMoney(fields.estimatedCost);
+  if (Array.isArray(fields.languageCodes)) {
+    result.languageCodes = fields.languageCodes.filter((value): value is string => typeof value === "string");
+  }
   if (cost) result.cost = cost;
   if (estimatedCost) result.estimatedCost = estimatedCost;
   return result;
@@ -90,7 +100,7 @@ function readTranscription(payload: unknown, model: string): Transcription | nul
  * with the chosen model, and hands back the result. The microphone is
  * released as soon as recording stops, is cancelled, or the component unmounts.
  */
-export function useDictation(onTranscript: (result: Transcription) => void) {
+export function useDictation(onTranscript: (result: Transcription, metrics: DictationMetrics) => void) {
   const [state, setState] = useState<DictationState>("idle");
   const [error, setError] = useState<string | null>(null);
   const [seconds, setSeconds] = useState(0);
@@ -107,10 +117,10 @@ export function useDictation(onTranscript: (result: Transcription) => void) {
   }, []);
 
   useEffect(() => {
-    if (state !== "recording") return;
-    const startedAt = Date.now();
+    const startedAt = active.current?.startedAt;
+    if (state !== "recording" || startedAt === undefined) return;
     const timer = window.setInterval(() => {
-      const elapsed = Math.floor((Date.now() - startedAt) / 1000);
+      const elapsed = Math.floor((performance.now() - startedAt) / 1000);
       setSeconds(elapsed);
       if (elapsed >= TRANSCRIPTION_MAX_SECONDS && active.current) stopRecording(active.current);
     }, 250);
@@ -125,7 +135,7 @@ export function useDictation(onTranscript: (result: Transcription) => void) {
     setError(failure);
   }
 
-  async function upload(session: Session, clip: Blob) {
+  async function upload(session: Session, clip: Blob, durationMs: number) {
     setState("transcribing");
     const invalid = validateTranscriptionAudio(clip);
     if (invalid) return finish(session, invalid);
@@ -133,6 +143,7 @@ export function useDictation(onTranscript: (result: Transcription) => void) {
     const body = new FormData();
     body.append(TRANSCRIPTION_AUDIO_FIELD, clip, "dictation");
     body.append(TRANSCRIPTION_MODEL_FIELD, session.model);
+    const requestedAt = performance.now();
     try {
       const response = await fetch(TRANSCRIPTIONS_URL, { method: "POST", body, signal: session.controller.signal });
       const payload: unknown = await response.json().catch(() => null);
@@ -141,13 +152,13 @@ export function useDictation(onTranscript: (result: Transcription) => void) {
       const result = readTranscription(payload, session.model);
       if (!result) return finish(session, "transcription_failed");
       finish(session);
-      deliver.current(result);
+      deliver.current(result, { clip, durationMs, requestMs: performance.now() - requestedAt });
     } catch {
       finish(session, "network");
     }
   }
 
-  /** Starts recording. `model` is the AI Gateway model id that will transcribe this clip. */
+  /** Starts recording. `model` is the transcription API model id for this clip. */
   async function start(model: string) {
     if (active.current) return;
     setError(null);
@@ -185,13 +196,19 @@ export function useDictation(onTranscript: (result: Transcription) => void) {
       session.controller.abort();
       finish(session, "recorder_failed");
     };
+    const startedAt = performance.now();
     recorder.onstop = () => {
       release(session);
       if (session.controller.signal.aborted) return;
-      void upload(session, new Blob(chunks, { type: recorder.mimeType || mimeType }));
+      void upload(session, new Blob(chunks, { type: recorder.mimeType || mimeType }), performance.now() - startedAt);
     };
     session.recorder = recorder;
-    recorder.start();
+    try {
+      recorder.start();
+    } catch {
+      return finish(session, "recorder_failed");
+    }
+    session.startedAt = startedAt;
     setState("recording");
   }
 

@@ -1,9 +1,10 @@
 import { groq } from "@ai-sdk/groq";
 import { experimental_transcribe as transcribe, NoTranscriptGeneratedError } from "ai";
-import type { ApiErrorBody } from "@myfinancespace/core/api";
-import { requireUser } from "@/server/api";
+import { apiError, requireUser } from "@/server/api";
+import { geminiTranscriptionConfig, transcribeWithGemini } from "@/server/gemini-transcription";
 import {
   estimateTranscriptionCost,
+  GEMINI_TRANSCRIBE_MODEL_ID,
   TRANSCRIPTION_AUDIO_FIELD,
   TRANSCRIPTION_DEFAULT_MODEL,
   TRANSCRIPTION_MAX_BYTES,
@@ -43,7 +44,7 @@ const failures: Record<TranscriptionErrorCode, { status: number; message: string
 
 function fail(code: TranscriptionErrorCode) {
   const { status, message } = failures[code];
-  return Response.json({ error: { code, message } } satisfies ApiErrorBody, { status });
+  return apiError(status, code, message);
 }
 
 /** The requested model, or the default when none is named (falling back to the first model this server can run). */
@@ -95,14 +96,26 @@ export async function POST(request: Request) {
   const invalid = validateTranscriptionAudio(audio);
   if (invalid) return fail(invalid);
 
-  const model = pickModel(form.get(TRANSCRIPTION_MODEL_FIELD));
+  const requested = form.get(TRANSCRIPTION_MODEL_FIELD);
+  const model = requested === GEMINI_TRANSCRIBE_MODEL_ID ? { id: requested } : pickModel(requested);
   if (typeof model === "string") return fail(model);
 
   try {
-    const { text, ...billing } = await run(model, new Uint8Array(await audio.arrayBuffer()), request.signal);
+    let result: Omit<Transcription, "model">;
+    if ("service" in model) {
+      result = await run(model, new Uint8Array(await audio.arrayBuffer()), request.signal);
+    } else {
+      const config = geminiTranscriptionConfig();
+      if (!config) return fail("model_unavailable");
+      result = await transcribeWithGemini(audio, config, request.signal);
+    }
+    const { text, ...metadata } = result;
     const transcript = text.trim();
     if (!transcript) return fail("no_speech");
-    return Response.json({ text: transcript, model: model.id, ...billing } satisfies Transcription);
+    return Response.json(
+      { text: transcript, model: model.id, ...metadata } satisfies Transcription,
+      { headers: { "Cache-Control": "no-store" } },
+    );
   } catch (error) {
     if (NoTranscriptGeneratedError.isInstance(error)) return fail("no_speech");
     // Log the name and message only: SDK errors carry the request body, which is the audio itself.

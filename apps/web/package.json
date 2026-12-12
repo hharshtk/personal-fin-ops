@@ -15,19 +15,22 @@
     "@myfinancespace/core": "*",
     "@myfinancespace/db": "*",
     "@myfinancespace/tokens": "*",
+    "@vercel/functions": "^4.0.0",
     "ai": "^6.0.333",
     "better-auth": "^1.7.28",
     "lucide-react": "^1.77.0",
     "next": "16.4.6",
     "react": "19.3.0",
     "react-dom": "19.3.0",
-    "server-only": "^0.0.1"
+    "server-only": "^0.0.1",
+    "ws": "^8.23.2"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@types/ws": "^8.18.2",
     "babel-plugin-react-compiler": "1.0.0",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
