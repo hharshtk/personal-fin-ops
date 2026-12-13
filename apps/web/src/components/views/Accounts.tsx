@@ -1,14 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { ChevronRight, Inbox, Lock, Pencil, Plus } from "lucide-react";
+import type { CashAccount } from "@myfinancespace/core/types";
 import { accountActivity, depositStatus, isDeposit } from "@myfinancespace/core/accounts";
 import { addDays, addMonths, countLabel, formatDate, formatMonth, relativeDays, weekday } from "@myfinancespace/core/format";
 import { editRecord, useLedger, useUI } from "@/components/workspace/state";
 import { AddButton } from "@/components/records/AddButton";
 import { Money, Pct } from "@/components/ui/money";
-import { DateMark, EmptyState, Facts, Metric, MetricStrip, OccurrenceTag, PageHeader, Progress, Section } from "@/components/ui/primitives";
+import { DateMark, EmptyState, Facts, Metric, MetricStrip, OccurrenceTag, PageHeader, Progress, Section, Tag } from "@/components/ui/primitives";
 import { SegmentBar } from "@/components/charts/SegmentBar";
 import { TrendChart } from "@/components/charts/TrendChart";
 import { TableWrap } from "@/components/ui/table";
@@ -59,7 +60,7 @@ function AccountsViewBody() {
     <div>
       <PageHeader
         title="Accounts & cash"
-        meta={`Bank balances, cash and deposits · as of ${formatDate(ws.today)}`}
+        meta={`${deposits.length ? "Bank balances, cash and deposits" : "Bank balances and cash"} · as of ${formatDate(ws.today)}`}
         actions={
           <>
             <AddButton collection="accounts" label="Add account" />
@@ -70,143 +71,166 @@ function AccountsViewBody() {
         }
       />
       <MetricStrip className="mt-4">
-        <Metric label="Cash and deposits" value={<Money value={nw.cash} compact="pref" />} sub={<><Pct value={shareOf(nw.cash, nw.netWorth)} /> of net worth</>} />
-        <Metric label="Available now" value={<Money value={nw.liquid} compact="pref" />} sub={`${liquid.length} accounts, no lock-in`} />
-        <Metric
-          label="In deposits"
-          value={<Money value={nw.deposits} compact="pref" />}
-          sub={deposits.length ? depositMix(deposits) : "No fixed or recurring deposits"}
-        />
+        {deposits.length ? (
+          <>
+            <Metric label="Cash and deposits" value={<Money value={nw.cash} compact="pref" />} sub={<><Pct value={shareOf(nw.cash, nw.netWorth)} /> of net worth</>} />
+            <Metric label="Available now" value={<Money value={nw.liquid} compact="pref" />} sub={`${countLabel(liquid.length, "account")}, no lock-in`} />
+            <Metric label="In deposits" value={<Money value={nw.deposits} compact="pref" />} sub={depositMix(deposits)} />
+          </>
+        ) : (
+          // With no deposits every rupee here is available, so one figure says it all.
+          <Metric label="Cash" value={<Money value={nw.cash} compact="pref" />} sub={<><Pct value={shareOf(nw.cash, nw.netWorth)} /> of net worth · {countLabel(liquid.length, "account")}</>} />
+        )}
         <Metric label="Owed on cards" value={<Money value={cardsOwed} compact="pref" />} sub="Paid from these accounts" href="/liabilities" />
       </MetricStrip>
 
-      <Section title="Where your cash sits" meta="available balances" bodyClassName="px-4 pb-5 md:px-6" className="mt-1">
-        <SegmentBar
-          variant="tall"
-          label="Available cash by account"
-          segments={liquid.map((a, i) => ({
-            key: a.id,
-            label: a.kind === "cash" ? "Cash in hand" : a.name,
-            value: balanceOf(a.id),
-            color: `var(--c${[1, 2, 3, 6, 4][i]})`,
-            onClick: () => inspect({ kind: "account", id: a.id }),
-          }))}
-        />
-      </Section>
+      {liquid.length > 0 && (
+        <>
+          <Section title="Where your cash sits" meta="available balances" bodyClassName="px-4 pb-5 md:px-6" className="mt-1">
+            <SegmentBar
+              variant="tall"
+              label="Available cash by account"
+              segments={liquid.map((a, i) => ({
+                key: a.id,
+                label: a.kind === "cash" ? "Cash in hand" : a.name,
+                value: balanceOf(a.id),
+                color: `var(--c${[1, 2, 3, 6, 4][i]})`,
+                onClick: () => inspect({ kind: "account", id: a.id }),
+              }))}
+            />
+          </Section>
 
-      <Section title="Savings & cash" meta={`${liquid.length} accounts`} className="border-t border-rule">
-        <TableWrap>
-          <table className="tbl min-w-[720px]">
-            <thead>
-              <tr>
-                <th>Account</th>
-                <th className="w-[110px]">Type</th>
-                <th className="r w-[90px]">Interest</th>
-                <th className="w-[120px]">Last activity</th>
-                <th className="r w-[140px]">Balance</th>
-                <th className="w-[44px]">
-                  <span className="sr-only">Open</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
+          <Section title="Savings & cash" meta={countLabel(liquid.length, "account")} className="border-t border-rule" bodyClassName="@container px-4 pb-5 md:px-6">
+            <ul className="grid gap-3 @xl:grid-cols-2 @4xl:grid-cols-3">
               {liquid.map((a) => {
-                const ledger = ws.accountLedger(a.id, txns);
+                const last = ws.accountLedger(a.id, txns)[0];
                 return (
-                  <tr key={a.id} data-clickable="true" aria-selected={selected === a.id} onClick={() => inspect({ kind: "account", id: a.id })}>
-                    <td>
-                      <div className="font-medium text-ink">
-                        {a.name}
-                        {a.mask && <span className="ml-1 font-normal text-ink-3">••{a.mask}</span>}
-                      </div>
-                      <div className="text-xs text-ink-3">
-                        {a.role}
-                      </div>
-                    </td>
-                    <td className="text-ink-2">{KIND[a.kind]}</td>
-                    <td className="r num text-ink-2">{a.interestRate ? `${a.interestRate}%` : "—"}</td>
-                    <td>{ledger[0] ? <DateMark date={ledger[0].txn.date} /> : <span className="text-ink-3">—</span>}</td>
-                    <td className="r">
-                      <Money value={ledger[0]?.balance ?? a.balance} className="num font-semibold" />
-                    </td>
-                    <td className="r">
-                      <Link href={`/accounts/${a.id}`} onClick={(e) => e.stopPropagation()} className="btn btn-ghost btn-sm btn-icon" aria-label={`Open ${a.name}`}>
-                        <ChevronRight size={16} aria-hidden />
-                      </Link>
-                    </td>
-                  </tr>
+                  <AccountCard key={a.id} account={a} tag={KIND[a.kind]} sub={a.role} selected={selected === a.id}>
+                    <Money value={last?.balance ?? a.balance} className="figure mt-3 mb-4 block text-2xl text-ink" />
+                    <div className="mt-auto flex items-center justify-between gap-3 border-t border-rule pt-2.5 text-xs text-ink-3">
+                      <span className="num">{a.interestRate ? `${a.interestRate}% interest` : "No interest"}</span>
+                      <span className="truncate">{last ? `Last entry ${relativeDays(last.txn.date, ws.today)}` : "No entries yet"}</span>
+                    </div>
+                  </AccountCard>
                 );
               })}
-            </tbody>
-          </table>
-        </TableWrap>
-      </Section>
+            </ul>
+          </Section>
+        </>
+      )}
 
-      <Section title="Deposits" meta="locked until maturity" className="mt-2">
-        <TableWrap>
-          <table className="tbl min-w-[820px]">
-            <thead>
-              <tr>
-                <th>Deposit</th>
-                <th className="r w-[80px]">Rate</th>
-                <th className="r w-[120px]">Principal</th>
-                <th className="r w-[130px]">Value today</th>
-                <th className="w-[150px]">Matures</th>
-                <th className="r w-[130px]">At maturity</th>
-                <th className="w-[44px]">
-                  <span className="sr-only">Open</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {deposits.map((a) => {
-                const soon = depositStatus(a, ws.today)!.renewalSoon;
-                return (
-                  <tr key={a.id} data-clickable="true" aria-selected={selected === a.id} onClick={() => inspect({ kind: "account", id: a.id })}>
-                    <td>
-                      <div className="font-medium text-ink">
-                        {a.name} <span className="font-normal text-ink-3">••{a.mask}</span>
-                      </div>
-                      <div className="text-xs text-ink-3">
-                        {a.goalId ? <>For {ws.getGoal(a.goalId)?.name.toLowerCase()}</> : a.role}
-                        {a.kind === "rd" && (
-                          <>
-                            {" "}
-                            · {a.installmentsPaid} of {a.installmentsTotal} installments
-                          </>
-                        )}
-                      </div>
-                    </td>
-                    <td className="r num text-ink-2">{a.interestRate}%</td>
-                    <td className="r">
-                      <Money value={a.principal!} className="num text-ink-2" />
-                    </td>
-                    <td className="r">
-                      <Money value={a.balance} className="num font-semibold" />
-                    </td>
-                    <td>
-                      <DateMark date={a.maturityDate!} /> <span className="text-xs text-ink-3">{formatDate(a.maturityDate!, "MMM yyyy").slice(4)}</span>
-                      <div className={cx("text-xs", soon ? "font-semibold text-ink" : "text-ink-3")}>{relativeDays(a.maturityDate!, ws.today)}{soon && " · decide on renewal"}</div>
-                    </td>
-                    <td className="r">
-                      <Money value={a.maturityAmount!} className="num" />
-                    </td>
-                    <td className="r">
-                      <Link href={`/accounts/${a.id}`} onClick={(e) => e.stopPropagation()} className="btn btn-ghost btn-sm btn-icon" aria-label={`Open ${a.name}`}>
-                        <ChevronRight size={16} aria-hidden />
-                      </Link>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </TableWrap>
-        <p className="px-4 py-3 text-xs text-ink-3 md:px-6">
-          Deposit values include interest accrued to {formatDate(ws.today, "d MMM")}. Breaking a deposit early usually costs 0.5–1% of the rate.
-        </p>
-      </Section>
+      {deposits.length > 0 && (
+        <Section title="Deposits" meta="locked until maturity" className="border-t border-rule" bodyClassName="@container px-4 md:px-6">
+          <ul className="grid gap-3 @xl:grid-cols-2 @4xl:grid-cols-3">
+            {deposits.map((a) => {
+              const status = depositStatus(a, ws.today);
+              const soon = status?.renewalSoon;
+              const elapsed = status?.elapsed ?? 0;
+              const goal = a.goalId ? ws.getGoal(a.goalId) : undefined;
+              return (
+                <AccountCard
+                  key={a.id}
+                  account={a}
+                  tag={a.kind === "rd" ? "Recurring" : "Fixed"}
+                  selected={selected === a.id}
+                  sub={
+                    <>
+                      {goal ? `For ${goal.name.toLowerCase()}` : a.role}
+                      {a.kind === "rd" && ` · ${a.installmentsPaid} of ${a.installmentsTotal} installments`}
+                    </>
+                  }
+                >
+                  <div className="mt-3 flex items-end justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="label">Value today</div>
+                      <Money value={a.balance} className="figure mt-1 block text-2xl text-ink" />
+                    </div>
+                    <span className="num shrink-0 pb-0.5 text-sm text-ink-2">{a.interestRate}% p.a.</span>
+                  </div>
+                  <Progress value={elapsed} className="mt-3" />
+                  <div className="mt-1.5 mb-4 flex justify-between gap-3 text-xs text-ink-3">
+                    <span>
+                      Principal <Money value={a.principal!} className="num" />
+                    </span>
+                    <span>{Math.round(elapsed * 100)}% of term</span>
+                  </div>
+                  <dl className="mt-auto grid grid-cols-2 gap-3 border-t border-rule pt-2.5">
+                    <div className="min-w-0">
+                      <dt className="label">Matures</dt>
+                      <dd className="mt-0.5 text-sm text-ink">{formatDate(a.maturityDate!, "d MMM yyyy")}</dd>
+                      <dd className={cx("text-xs", soon ? "font-semibold text-ink" : "text-ink-3")}>
+                        {relativeDays(a.maturityDate!, ws.today)}
+                        {soon && " · decide on renewal"}
+                      </dd>
+                    </div>
+                    <div className="min-w-0 text-right">
+                      <dt className="label">At maturity</dt>
+                      <dd className="mt-0.5">
+                        <Money value={a.maturityAmount!} className="num text-sm text-ink" />
+                      </dd>
+                    </div>
+                  </dl>
+                </AccountCard>
+              );
+            })}
+          </ul>
+          <p className="py-3 text-xs text-ink-3">
+            Deposit values include interest accrued to {formatDate(ws.today, "d MMM")}. Breaking a deposit early usually costs 0.5–1% of the rate.
+          </p>
+        </Section>
+      )}
     </div>
+  );
+}
+
+/**
+ * One account as a card. The whole card opens the account in the inspector, like a
+ * table row did; the chevron opens its own page (the passbook). On a phone the
+ * inspector becomes a bottom sheet and the chevron a pushed screen.
+ */
+function AccountCard({
+  account: a,
+  tag,
+  sub,
+  selected,
+  children,
+}: {
+  account: CashAccount;
+  tag: string;
+  sub: ReactNode;
+  selected: boolean;
+  children: ReactNode;
+}) {
+  const { inspect } = useUI();
+  return (
+    <li className={cx("relative flex min-w-0 flex-col rounded-md border p-4 transition-colors", selected ? "border-pen bg-pen-wash" : "border-rule bg-paper hover:bg-paper-2")}>
+      <div className="flex items-start gap-2">
+        <div className="min-w-0 flex-1">
+          <h3 className="truncate font-medium text-ink">
+            {/* Stretched over the card, so a tap anywhere on it opens the inspector. */}
+            <button
+              type="button"
+              aria-current={selected || undefined}
+              onClick={() => inspect({ kind: "account", id: a.id })}
+              className="text-left after:absolute after:inset-0 after:rounded-md focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-pen"
+            >
+              {a.name}
+            </button>
+            {a.mask && <span className="ml-1 font-normal text-ink-3">••{a.mask}</span>}
+          </h3>
+          <p className="truncate text-xs text-ink-3">{sub}</p>
+        </div>
+        <Tag className="mt-0.5">{tag}</Tag>
+        <Link
+          href={`/accounts/${a.id}`}
+          className="btn btn-ghost btn-sm btn-icon relative -mt-1 -mr-2 min-h-11 min-w-11 sm:min-h-0 sm:min-w-0"
+          aria-label={`Open ${a.name}`}
+        >
+          <ChevronRight size={16} aria-hidden />
+        </Link>
+      </div>
+      {children}
+    </li>
   );
 }
 
