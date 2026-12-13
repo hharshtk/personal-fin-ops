@@ -28,6 +28,7 @@ import {
   transactionMapping,
 } from "./mappings";
 import { recordRepository } from "./records";
+import { workspaceReset } from "./reset";
 import { billSchedule } from "./schedule";
 import { userRepository } from "./users";
 import { workspaceQuery } from "./workspace";
@@ -67,7 +68,7 @@ export type RepositorySet = ReturnType<typeof repositorySet>;
 
 export function createRepositories(db: Database) {
   const repositories = repositorySet(db);
-  return { ...repositories, workspace: workspaceQuery(repositories) };
+  return { ...repositories, workspace: { ...workspaceQuery(repositories), ...workspaceReset(db) } };
 }
 
 export type Repositories = ReturnType<typeof createRepositories>;

@@ -1,18 +1,21 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
-import { RotateCw } from "lucide-react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { RotateCw, X } from "lucide-react";
+import { confirmsReset, RESET_CONFIRMATION } from "@myfinancespace/core/commands";
 import type { AiCredits } from "@myfinancespace/core/ai-credits";
 import { formatDate, formatMoney, formatUsd, fyLabel } from "@myfinancespace/core/format";
 import { TRANSCRIPTION_MODELS } from "@myfinancespace/core/transcription";
-import { usePrefs, useUI, type Prefs } from "@/components/workspace/state";
+import { usePrefs, useUI, useWorkspaceReset, type Prefs } from "@/components/workspace/state";
 import { CategoriesSection } from "@/components/records/Categories";
 import { DecisionModelPicker, ImportModelPicker } from "@/components/import/ImportModelPicker";
 import { useDensity, useRail, useTheme, type ThemePref } from "@/components/shell/theme";
 import { PageHeader } from "@/components/ui/primitives";
 import { cx } from "@/components/ui/cx";
 import { authClient, signOutAndReload } from "@/components/auth/client";
-import { useAccount, useWorkspace } from "@/components/workspace/data";
+import { useAccount, useCommandChannel, useWorkspace } from "@/components/workspace/data";
+import { forgetInsightStates } from "@/components/overview/insight-state";
+import { forgetImportConversations } from "@/components/import/client";
 
 function Row({ label, hint, children, id }: { label: string; hint?: ReactNode; children: ReactNode; id?: string }) {
   return (
@@ -168,6 +171,165 @@ function AccountSection() {
         </button>
       </Row>
     </section>
+  );
+}
+
+/** What the account holds, in words, for the reset's confirmation: only the kinds it has. */
+function useRecordSummary(): string[] {
+  const { records } = useCommandChannel();
+  const count = (n: number, one: string, many = `${one}s`) => (n ? `${n.toLocaleString("en-IN")} ${n === 1 ? one : many}` : "");
+  return [
+    count(records.transactions.length, "transaction"),
+    count(records.cashAccounts.length + records.cards.length + records.loans.length, "account"),
+    count(records.categories.length, "category", "categories"),
+    count(records.commitments.length, "recurring bill"),
+    count(records.holdings.length + records.sips.length + records.assets.length + records.policies.length, "investment, asset or policy", "investments, assets and policies"),
+    count(records.goals.length, "goal"),
+    count(records.equityPlans.length, "equity plan"),
+  ].filter(Boolean);
+}
+
+/**
+ * Starting over: deletes every record in the account (`workspace.reset`),
+ * after the user types the confirmation word, since there is no undo.
+ */
+function ResetData() {
+  const { profile } = useAccount();
+  const { toast, closeInspector } = useUI();
+  const reset = useWorkspaceReset();
+  const summary = useRecordSummary();
+  const ref = useRef<HTMLDialogElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const inputId = useId();
+  const [open, setOpen] = useState(false);
+  // What the account held when the dialog opened: the screens empty as soon as the reset is sent.
+  const [holds, setHolds] = useState<string[]>([]);
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+  const confirmed = confirmsReset(typed);
+
+  useEffect(() => {
+    const d = ref.current;
+    if (!d) return;
+    if (open && !d.open) {
+      d.showModal();
+      input.current?.focus();
+    }
+    if (!open && d.open) d.close();
+  }, [open]);
+
+  function close() {
+    if (busy) return;
+    setOpen(false);
+    setTyped("");
+  }
+
+  async function confirm() {
+    if (!confirmed || busy) return;
+    setBusy(true);
+    const done = await reset(typed);
+    setBusy(false);
+    if (!done) return;
+    // What this device remembers about the old records goes too.
+    forgetInsightStates(profile.id);
+    forgetImportConversations();
+    closeInspector();
+    setOpen(false);
+    setTyped("");
+    toast({ message: "Your data was reset. The account is empty, on every device." });
+  }
+
+  return (
+    <>
+      <Row
+        label="Reset all data"
+        hint={
+          <>
+            Start again with an empty account. Deletes every account, card, transaction, category, budget, bill, investment, goal, equity plan and statement import, on every device. Your sign-in, profile and the preferences above stay.
+            {profile.isDemo && " For the sample account, npm run db:seed brings the sample back."}
+          </>
+        }
+      >
+        <button
+          type="button"
+          className="btn btn-danger min-h-11 sm:min-h-0"
+          onClick={() => {
+            setHolds(summary);
+            setOpen(true);
+          }}
+        >
+          Reset all data…
+        </button>
+      </Row>
+      <dialog
+        ref={ref}
+        onClose={close}
+        onCancel={(e) => busy && e.preventDefault()}
+        onClick={(e) => e.target === ref.current && close()}
+        className="anim-pop m-auto w-[min(480px,calc(100vw-24px))] rounded-md border border-rule-2 bg-paper p-0 text-ink shadow-[var(--shadow-pop)] backdrop:bg-ink/35"
+        aria-labelledby="reset-title"
+        aria-describedby="reset-what"
+      >
+        <form
+          method="dialog"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void confirm();
+          }}
+        >
+          <div className="flex items-center justify-between border-b border-rule px-5 py-3">
+            <h2 id="reset-title" className="section-title">
+              Reset all data?
+            </h2>
+            <button type="button" className="btn btn-ghost btn-icon min-h-11 min-w-11 sm:min-h-0 sm:min-w-0" onClick={close} disabled={busy} aria-label="Close">
+              <X size={16} aria-hidden />
+            </button>
+          </div>
+          <div className="space-y-3 px-5 py-4 text-sm">
+            <div id="reset-what" className="space-y-2">
+              <p>
+                This deletes every record in this account, on every device. <strong className="font-semibold">It can’t be undone.</strong>
+              </p>
+              {holds.length > 0 ? (
+                <ul className="list-disc space-y-0.5 pl-5 text-ink-2">
+                  {holds.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                  <li>Every statement import, and its uploaded file</li>
+                </ul>
+              ) : (
+                <p className="text-ink-2">The account holds no records now; any statement imports still go.</p>
+              )}
+              <p className="text-ink-3">Kept: your sign-in{profile.email ? ` (${profile.email})` : ""}, your profile and your preferences.</p>
+            </div>
+            <div>
+              <label htmlFor={inputId} className="text-xs font-medium text-ink-2">
+                Type <span className="kbd">{RESET_CONFIRMATION}</span> to confirm
+              </label>
+              <input
+                ref={input}
+                id={inputId}
+                className="input mt-1 h-11 sm:h-[30px]"
+                value={typed}
+                onChange={(e) => setTyped(e.target.value)}
+                autoComplete="off"
+                autoCapitalize="characters"
+                spellCheck={false}
+                disabled={busy}
+              />
+            </div>
+          </div>
+          <div className="flex flex-col-reverse gap-2 border-t border-rule px-5 py-3 sm:flex-row sm:justify-end">
+            <button type="button" className="btn min-h-11 sm:min-h-0" onClick={close} disabled={busy}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-danger min-h-11 sm:min-h-0" disabled={!confirmed || busy}>
+              {busy ? "Deleting…" : "Delete all my data"}
+            </button>
+          </div>
+        </form>
+      </dialog>
+    </>
   );
 }
 
@@ -383,6 +545,7 @@ export function SettingsView() {
                 Restore defaults
               </button>
             </Row>
+            <ResetData />
           </section>
         </div>
       </div>

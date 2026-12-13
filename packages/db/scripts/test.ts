@@ -309,6 +309,53 @@ async function main() {
     assert.equal(user.id, userId);
   });
 
+  await step("resetting a workspace deletes every record softly, keeps the account and touches no one else's", async () => {
+    // Every table of records has user_id and deleted_at: a new one the reset misses fails here.
+    const recordTables = (
+      await client.query<{ table_name: string }>(
+        `select table_name from information_schema.columns where table_schema = 'public' and column_name = 'deleted_at'
+         and table_name in (select table_name from information_schema.columns where table_schema = 'public' and column_name = 'user_id')`,
+      )
+    ).rows.map((t) => t.table_name);
+    assert.ok(recordTables.length >= 20, `found ${recordTables.length} record tables`);
+    const liveRows = async (id: string) => {
+      const counts = await Promise.all(
+        recordTables.map(async (table) => [table, (await client.query<{ n: number }>(`select count(*)::int as n from "${table}" where user_id = $1 and deleted_at is null`, [id])).rows[0].n] as const),
+      );
+      return Object.fromEntries(counts.filter(([, n]) => n > 0));
+    };
+    const theirs = await r.categories.create(other.id, { id: newId(), name: "Their groceries", group: "essentials" });
+    const othersBefore = await liveRows(other.id);
+    const before = await liveRows(userId);
+    const profile = await r.users.get(userId);
+    const prefs = await r.users.preferences.get(userId);
+    const reused = (await r.categories.list(userId))[0];
+    assert.ok(Object.keys(before).length >= 15, "the demo workspace has records in most tables");
+
+    const { deleted } = await r.workspace.reset(userId);
+    assert.equal(deleted, Object.values(before).reduce((a, b) => a + b, 0), "every live record went");
+    assert.deepEqual(await liveRows(userId), {});
+    const [row] = await db.select().from(transactions).where(eq(transactions.id, spend.id));
+    assert.ok(row.deletedAt, "a reset deletes softly, so other devices learn about it");
+
+    const ws = await r.workspace.load(userId, { today: AS_OF });
+    for (const [key, value] of Object.entries(ws)) {
+      if (Array.isArray(value)) assert.equal(value.length, 0, `${key} is empty`);
+    }
+    assert.deepEqual([ws.openingBalances, ws.cardRewards], [{}, {}]);
+    assert.equal((await r.imports.list(userId)).items.length, 0);
+    assert.deepEqual(await r.users.get(userId), profile, "the profile stays");
+    assert.deepEqual(await r.users.preferences.get(userId), prefs, "the preferences stay");
+    const { user } = await auth.api.signInEmail({ body: { email: DEMO_EMAIL, password: DEMO_PASSWORD } });
+    assert.equal(user.id, userId, "the sign-in stays");
+
+    assert.deepEqual(await liveRows(other.id), othersBefore, "another user's records stay");
+    assert.deepEqual(await r.categories.get(other.id, theirs.id), theirs);
+    assert.equal((await r.workspace.reset(userId)).deleted, 0, "a second reset finds nothing");
+    await r.categories.create(userId, { ...reused, id: newId() });
+    assert.equal((await r.categories.list(userId)).length, 1, "a name used before the reset can be used again");
+  });
+
   await step("erasing a signed-up user removes their sign-in records too", async () => {
     await r.users.erase(tester);
     assert.equal((await db.select().from(authSessions).where(eq(authSessions.userId, tester))).length, 0);

@@ -46,6 +46,17 @@ function subscribe(cb: () => void) {
   };
 }
 
+/** Forgets what was done with the findings on this device, as when the account starts over. */
+export function forgetInsightStates(profileId: string) {
+  try {
+    localStorage.removeItem(keyFor(profileId));
+  } catch {
+    /* storage unavailable: nothing was remembered */
+  }
+  cached = null;
+  for (const l of listeners) l();
+}
+
 export function useInsightStates(profileId: string, today: ISODate) {
   const key = keyFor(profileId);
   const states = useSyncExternalStore(

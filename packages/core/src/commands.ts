@@ -10,7 +10,7 @@ import type { ImportCommit, ImportRecords } from "./imports";
 import type { AccountPreferences } from "./preferences";
 import type { AnyRecord, CashAccountRecord, Collection, CreditCardRecord, HoldingRecord, RecordTypes } from "./records";
 import type { CashAccount, CreditCard, EquityMarketInput, EquityPlan, Holding, ISODate, Transaction } from "./types";
-import type { WorkspaceData } from "./workspace";
+import { EMPTY_WORKSPACE_DATA, type WorkspaceData } from "./workspace";
 
 export type RecordCommand =
   | { type: "create"; collection: Collection; record: AnyRecord }
@@ -36,7 +36,21 @@ export type Command =
   /** Undoes an import: its transactions go, and the accounts and categories it added if nothing else uses them. */
   | { type: "imports.delete"; id: string }
   /** Undoes `imports.delete`. `records` is what the client shows until the server answers. */
-  | { type: "imports.restore"; id: string; records?: ImportRecords };
+  | { type: "imports.restore"; id: string; records?: ImportRecords }
+  /**
+   * A clean slate: every record the account holds is deleted, and the user,
+   * their sign-in, profile and preferences stay. There is no undo, so the
+   * request carries what the user typed to confirm it (`confirmsReset`).
+   */
+  | { type: "workspace.reset"; confirm: string };
+
+/** What the user types to confirm `workspace.reset`. */
+export const RESET_CONFIRMATION = "RESET";
+
+/** Whether `typed` confirms a reset: the word, in any case, with any spaces around it. Clients and the server check it the same way. */
+export function confirmsReset(typed: unknown): boolean {
+  return typeof typed === "string" && typed.trim().toUpperCase() === RESET_CONFIRMATION;
+}
 
 /** The command's name, which is also its endpoint's name: `accounts.create`, `equityPlans.save`. */
 export function commandName(c: Command): string {
@@ -78,6 +92,8 @@ export function commandRequest(c: Command): CommandRequest {
       return { method: "DELETE", path: `${API}/imports/${segment(c.id)}` };
     case "imports.restore":
       return { method: "POST", path: `${API}/imports/${segment(c.id)}/restore` };
+    case "workspace.reset":
+      return { method: "POST", path: `${API}/workspace/reset`, body: { confirm: c.confirm } };
   }
 }
 
@@ -254,5 +270,8 @@ export function applyCommand<T extends WorkspaceRecords>(data: T, command: Comma
       return command.records ? putImport(data, command.records, today) : data;
     case "imports.delete":
       return { ...data, transactions: data.transactions.filter((t) => t.importId !== command.id) };
+    case "workspace.reset":
+      // Every record goes; the profile, preferences and today stay. The fixtures' extras go too, as the server has none.
+      return confirmsReset(command.confirm) ? ({ ...omit(data, "pastFlows", "portfolioXirr"), ...EMPTY_WORKSPACE_DATA } as T) : data;
   }
 }

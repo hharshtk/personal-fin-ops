@@ -124,3 +124,12 @@ export const ACCEPTED_FILES = ".csv,.tsv,.txt,.xlsx,.xls,.xml,.html,.htm,.ofx,.q
 
 /** The conversation stays in this tab, so a reload picks up where it was; the plan itself is on the server. */
 export const conversationKey = (id: string) => `myfinancespace:import:${id}`;
+
+/** Forgets every import conversation this tab kept, as when the account starts over. */
+export function forgetImportConversations() {
+  try {
+    for (const key of Object.keys(window.sessionStorage)) if (key.startsWith(conversationKey(""))) window.sessionStorage.removeItem(key);
+  } catch {
+    /* storage unavailable: nothing was kept */
+  }
+}

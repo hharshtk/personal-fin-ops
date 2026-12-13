@@ -233,6 +233,19 @@ export function usePrefs() {
   return { prefs, setPref, resetPrefs };
 }
 
+/* ───────────── Starting over ───────────── */
+
+/**
+ * Empties the account (`workspace.reset`): every record goes, on every
+ * device, and the sign-in, profile and preferences stay. `confirm` is what
+ * the user typed (`confirmsReset`). The screens empty at once; resolves to
+ * whether the server did it, and a refusal is reported in a toast.
+ */
+export function useWorkspaceReset() {
+  const send = useSend();
+  return useCallback((confirm: string) => send({ type: "workspace.reset", confirm }), [send]);
+}
+
 /* ───────────── Ledger ───────────── */
 
 /** The transactions, and the commands that change them. */
