@@ -10,7 +10,8 @@ export type CurrencyCode = "INR";
 
 /* ── Ledger accounts (things that hold or owe money and carry transactions) ── */
 
-export type CashAccountKind = "savings" | "current" | "cash" | "fd" | "rd";
+/** `wallet`: prepaid money kept in an app, such as UPI Lite, Paytm Wallet or Amazon Pay balance. */
+export type CashAccountKind = "savings" | "current" | "cash" | "wallet" | "fd" | "rd";
 
 export interface CashAccount {
   id: string;
@@ -286,6 +287,8 @@ export interface Transaction {
   note?: string;
   source: "imported" | "manual";
   status: "cleared" | "pending";
+  /** The statement import that added it (`imports.commit`). Undoing the import removes it. Set by the server. */
+  importId?: string;
 }
 
 /* ── Commitments (recurring obligations) and their dated occurrences ── */

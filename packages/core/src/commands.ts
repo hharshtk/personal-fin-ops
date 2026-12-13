@@ -6,6 +6,7 @@
  * (Article 7). The web and mobile apps share all three.
  */
 import { upsertEquityInput, upsertEquityPlan } from "./employee-equity";
+import type { ImportCommit, ImportRecords } from "./imports";
 import type { AccountPreferences } from "./preferences";
 import type { AnyRecord, CashAccountRecord, Collection, CreditCardRecord, HoldingRecord, RecordTypes } from "./records";
 import type { CashAccount, CreditCard, EquityMarketInput, EquityPlan, Holding, ISODate, Transaction } from "./types";
@@ -24,7 +25,18 @@ export type Command =
   | { type: "equityPlans.save"; plan: EquityPlan }
   | { type: "equityPlans.delete"; id: string }
   | { type: "equityMarketInputs.save"; input: EquityMarketInput }
-  | { type: "preferences.update"; patch: Partial<AccountPreferences> };
+  | { type: "preferences.update"; patch: Partial<AccountPreferences> }
+  /**
+   * Saves a statement import (`@myfinancespace/core/imports`). The request
+   * carries `commit`, the confirmed plan and the ids the client made; the
+   * server builds the records from its copy of the file. `records` is what
+   * `planImport` gave the client, shown until the server answers.
+   */
+  | { type: "imports.commit"; id: string; commit: ImportCommit; records: ImportRecords }
+  /** Undoes an import: its transactions go, and the accounts and categories it added if nothing else uses them. */
+  | { type: "imports.delete"; id: string }
+  /** Undoes `imports.delete`. `records` is what the client shows until the server answers. */
+  | { type: "imports.restore"; id: string; records?: ImportRecords };
 
 /** The command's name, which is also its endpoint's name: `accounts.create`, `equityPlans.save`. */
 export function commandName(c: Command): string {
@@ -60,6 +72,12 @@ export function commandRequest(c: Command): CommandRequest {
       return { method: "PUT", path: `${API}/equity-market-inputs`, body: c.input };
     case "preferences.update":
       return { method: "PATCH", path: `${API}/preferences`, body: c.patch };
+    case "imports.commit":
+      return { method: "POST", path: `${API}/imports/${segment(c.id)}/commit`, body: c.commit };
+    case "imports.delete":
+      return { method: "DELETE", path: `${API}/imports/${segment(c.id)}` };
+    case "imports.restore":
+      return { method: "POST", path: `${API}/imports/${segment(c.id)}/restore` };
   }
 }
 
@@ -191,6 +209,20 @@ function remove<T extends WorkspaceData>(data: T, collection: Collection, id: st
   }
 }
 
+/** Every record of an import, as `create` would store each one. */
+function putImport<T extends WorkspaceRecords>(data: T, records: ImportRecords, today: ISODate): T {
+  const steps: [Collection, AnyRecord[]][] = [
+    ["accounts", records.accounts],
+    ["cards", records.cards],
+    ["categories", records.categories],
+  ];
+  const withRecords = steps.reduce((next, [collection, list]) => list.reduce((acc, record) => applyCommand(acc, { type: "create", collection, record }, today), next), data);
+  // A statement holds hundreds of rows: add them at once and sort once.
+  const have = new Set(withRecords.transactions.map((t) => t.id));
+  const added = records.transactions.filter((t) => !have.has(t.id));
+  return added.length ? { ...withRecords, transactions: [...withRecords.transactions, ...added].sort(newestFirst) } : withRecords;
+}
+
 /**
  * The records once `command` has run, computed the way the server will
  * compute them. Pure: the input is never changed. A create whose id is
@@ -217,5 +249,10 @@ export function applyCommand<T extends WorkspaceRecords>(data: T, command: Comma
       return { ...data, equityMarketInputs: upsertEquityInput(data.equityMarketInputs, command.input) };
     case "preferences.update":
       return { ...data, preferences: { ...data.preferences, ...command.patch } };
+    case "imports.commit":
+    case "imports.restore":
+      return command.records ? putImport(data, command.records, today) : data;
+    case "imports.delete":
+      return { ...data, transactions: data.transactions.filter((t) => t.importId !== command.id) };
   }
 }

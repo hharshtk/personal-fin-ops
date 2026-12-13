@@ -22,6 +22,27 @@
       "when": 1795743459719,
       "tag": "0002_commitment_starts_on",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797128319848,
+      "tag": "0003_statement_imports",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797133400553,
+      "tag": "0004_import_model_preference",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797146012129,
+      "tag": "0005_import_decision_model_preference",
+      "breakpoints": true
     }
   ]
 }

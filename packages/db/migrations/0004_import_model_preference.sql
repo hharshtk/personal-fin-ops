@@ -1,0 +1,1 @@
+ALTER TABLE "user_preferences" ADD COLUMN "import_model" text DEFAULT 'google/gemini-3.8-flash' NOT NULL;

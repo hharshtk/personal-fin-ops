@@ -1,6 +1,6 @@
 import "server-only";
 import { groq } from "@ai-sdk/groq";
-import { stepCountIs, tool, ToolLoopAgent } from "ai";
+import { isStepCount, tool, ToolLoopAgent } from "ai";
 import { z } from "zod";
 import {
   assistantOverview,
@@ -87,7 +87,7 @@ function accountLines(ws: Workspace): string[] {
   return ws.draftAccountIds("expense").map((id) => {
     const card = ws.getCard(id);
     const account = ws.getAccount(id);
-    const type = card ? "credit card" : account?.kind === "cash" ? "cash in hand" : `bank account (${account?.kind ?? "savings"})`;
+    const type = card ? "credit card" : account?.kind === "cash" ? "cash in hand" : account?.kind === "wallet" ? "wallet" : `bank account (${account?.kind ?? "savings"})`;
     const where = card?.institution ?? account?.institution;
     return `${id} · ${ws.ledgerAccountName(id)} · ${type}${where && account?.kind !== "cash" ? ` · ${where}` : ""}`;
   });
@@ -137,11 +137,11 @@ export function createAssistant(ws: Workspace, context: { name: string; preferen
   return new ToolLoopAgent({
     model: assistantModel(),
     instructions: instructions(ws, context),
-    stopWhen: stepCountIs(6),
+    stopWhen: isStepCount(6),
     // Short answers and forms need little; a cap also keeps each call inside Groq's tokens-per-minute allowance.
     maxOutputTokens: 1500,
-    // Reasoning models on Groq: a little thought is enough to fill in a form, and much faster.
-    providerOptions: { groq: { reasoningEffort: "low" } },
+    // A little thought is enough to fill in a form, and much faster.
+    reasoning: "low",
     tools: {
       proposeTransactions: tool({
         description:

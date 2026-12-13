@@ -96,7 +96,16 @@ const category: FormSpec<"categories"> = {
 const account: FormSpec<"accounts"> = {
   collection: "accounts",
   intro: "A bank account, cash, or a fixed or recurring deposit. Its balance moves with the transactions you add.",
-  blank: (ws, p) => ({ kind: preset(p, "kind") || "savings", name: "", institution: "", mask: "", openingBalance: "", openingBalanceOn: ws.today, interestRate: "", role: "" }),
+  blank: (ws, p) => ({
+    kind: preset(p, "kind") || "savings",
+    name: preset(p, "name"),
+    institution: preset(p, "institution"),
+    mask: preset(p, "mask"),
+    openingBalance: preset(p, "openingBalance"),
+    openingBalanceOn: preset(p, "openingBalanceOn") || ws.today,
+    interestRate: "",
+    role: "",
+  }),
   fromRecord: (a) => ({
     kind: a.kind,
     name: a.name,
@@ -120,7 +129,7 @@ const account: FormSpec<"accounts"> = {
     const fields: FieldSpec[] = [
       { key: "kind", label: "Type", type: "select", options: CASH_ACCOUNT_KINDS, half: true },
       { key: "name", label: "Name", type: "text", half: true, maxLength: 80, placeholder: kind === "cash" ? "e.g. Wallet" : deposit ? "e.g. Tax-saver FD" : "e.g. Salary account" },
-      { key: "institution", label: kind === "cash" ? "Kept at" : "Bank", type: "text", half: kind !== "cash", maxLength: 80, placeholder: kind === "cash" ? "e.g. Home" : "e.g. HDFC Bank" },
+      { key: "institution", label: kind === "cash" ? "Kept at" : kind === "wallet" ? "App or provider" : "Bank", type: "text", half: kind !== "cash", maxLength: 80, placeholder: kind === "cash" ? "e.g. Home" : kind === "wallet" ? "e.g. Paytm" : "e.g. HDFC Bank" },
     ];
     if (kind !== "cash") fields.push({ key: "mask", label: "Last 4 digits", type: "text", optional: true, half: true, maxLength: 4, placeholder: "1234" });
     fields.push(
@@ -192,7 +201,19 @@ const account: FormSpec<"accounts"> = {
 const card: FormSpec<"cards"> = {
   collection: "cards",
   intro: "Add what the card owes today. Spends and payments you record from then on move the outstanding.",
-  blank: (ws) => ({ name: "", institution: "", network: "Visa", mask: "", limit: "", outstanding: "0", openingBalanceOn: ws.today, statementDay: "", dueDay: "", rewardPoints: "", autopayFrom: "" }),
+  blank: (ws, p) => ({
+    name: preset(p, "name"),
+    institution: preset(p, "institution"),
+    network: preset(p, "network") || "Visa",
+    mask: preset(p, "mask"),
+    limit: "",
+    outstanding: "0",
+    openingBalanceOn: preset(p, "openingBalanceOn") || ws.today,
+    statementDay: "",
+    dueDay: "",
+    rewardPoints: "",
+    autopayFrom: "",
+  }),
   fromRecord: (c) => ({
     name: c.name,
     institution: c.institution,

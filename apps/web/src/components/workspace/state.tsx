@@ -22,8 +22,8 @@ export type InspectTarget =
   | EntityRef
   | { kind: "new-transaction"; id: string; preset?: Partial<Transaction> }
   | { kind: "edit-transaction"; id: string }
-  /** Adding a record (`id` is `new-<collection>`) or editing one (`recordId`). */
-  | { kind: "record-form"; id: string; collection: Collection; recordId?: string; preset?: Record<string, unknown> }
+  /** Adding a record (`id` is `new-<collection>`, and `newId` the id it gets, when the caller needs to know it) or editing one (`recordId`). */
+  | { kind: "record-form"; id: string; collection: Collection; recordId?: string; preset?: Record<string, unknown>; newId?: string }
   | { kind: "equity-plan"; id: string }
   | { kind: "new-equity-plan"; id: EquityPlanKind }
   | { kind: "edit-equity-plan"; id: string }
@@ -32,12 +32,13 @@ export type InspectTarget =
   /** How a figure on the overview is worked out, or an insight in full (`key`: the insight or merchant). */
   | { kind: "explain"; id: ExplainTopic; key?: string };
 
-/** The inspector target that adds a record to `collection`, optionally starting from `preset`. */
-export const addRecord = (collection: Collection, preset?: Record<string, unknown>): InspectTarget => ({
+/** The inspector target that adds a record to `collection`, optionally starting from `preset`, and with the id `newId` when the caller watches for it. */
+export const addRecord = (collection: Collection, preset?: Record<string, unknown>, newId?: string): InspectTarget => ({
   kind: "record-form",
   id: `new-${collection}`,
   collection,
   preset,
+  ...(newId && { newId }),
 });
 
 /** The inspector target that edits a record. */
@@ -204,6 +205,17 @@ export function useRecords() {
     }),
     [records, ws.today, send, toast],
   );
+}
+
+/**
+ * The record once the server has it: it's in the workspace and no change is
+ * still on its way, so a refused create has already gone again. Undefined
+ * until then.
+ */
+export function useSavedRecord<C extends Collection>(collection: C, id: string): RecordTypes[C] | undefined {
+  const ws = useWorkspace();
+  const { records, pending } = useCommandChannel();
+  return pending ? undefined : storedRecord(records, collection, id, ws.today);
 }
 
 /* ───────────── Preferences ───────────── */

@@ -1,0 +1,1 @@
+ALTER TABLE "user_preferences" ADD COLUMN "import_decision_model" text DEFAULT 'liquid/d1.2-ultra' NOT NULL;

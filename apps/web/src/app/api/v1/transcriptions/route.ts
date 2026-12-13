@@ -1,7 +1,6 @@
 import { groq } from "@ai-sdk/groq";
-import { experimental_transcribe as transcribe, NoTranscriptGeneratedError } from "ai";
+import { NoTranscriptGeneratedError, transcribe } from "ai";
 import { apiError, requireUser } from "@/server/api";
-import { geminiTranscriptionConfig, transcribeWithGemini } from "@/server/gemini-transcription";
 import {
   estimateTranscriptionCost,
   GEMINI_TRANSCRIBE_MODEL_ID,
@@ -71,9 +70,18 @@ async function run(model: TranscriptionModel, audio: Uint8Array, abortSignal: Ab
     return { text: result.text, ...(estimatedCost && { estimatedCost }) };
   }
 
-  const result = await transcribe({ model: model.serviceModel, audio, abortSignal });
+  return viaGateway(model.serviceModel, audio, abortSignal);
+}
+
+/** A model on the AI Gateway, which reports what it billed and, for some models, the language it heard. */
+async function viaGateway(serviceModel: string, audio: Uint8Array, abortSignal: AbortSignal) {
+  const result = await transcribe({ model: serviceModel, audio, abortSignal });
   const cost = result.providerMetadata?.gateway?.cost;
-  return { text: result.text, ...(typeof cost === "string" && { cost: { amount: cost, currency: "USD" } }) };
+  return {
+    text: result.text,
+    ...(result.language && { languageCodes: [result.language] }),
+    ...(typeof cost === "string" && { cost: { amount: cost, currency: "USD" } }),
+  };
 }
 
 /** transcriptions.create. Signed-in users only, because every call spends AI credit. */
@@ -101,14 +109,9 @@ export async function POST(request: Request) {
   if (typeof model === "string") return fail(model);
 
   try {
-    let result: Omit<Transcription, "model">;
-    if ("service" in model) {
-      result = await run(model, new Uint8Array(await audio.arrayBuffer()), request.signal);
-    } else {
-      const config = geminiTranscriptionConfig();
-      if (!config) return fail("model_unavailable");
-      result = await transcribeWithGemini(audio, config, request.signal);
-    }
+    const bytes = new Uint8Array(await audio.arrayBuffer());
+    // Gemini Transcribe, which only the transcription test page offers, is on the AI Gateway too.
+    const result: Omit<Transcription, "model"> = "service" in model ? await run(model, bytes, request.signal) : await viaGateway(GEMINI_TRANSCRIBE_MODEL_ID, bytes, request.signal);
     const { text, ...metadata } = result;
     const transcript = text.trim();
     if (!transcript) return fail("no_speech");

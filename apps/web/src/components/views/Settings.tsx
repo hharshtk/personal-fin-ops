@@ -7,6 +7,7 @@ import { formatDate, formatMoney, formatUsd, fyLabel } from "@myfinancespace/cor
 import { TRANSCRIPTION_MODELS } from "@myfinancespace/core/transcription";
 import { usePrefs, useUI, type Prefs } from "@/components/workspace/state";
 import { CategoriesSection } from "@/components/records/Categories";
+import { DecisionModelPicker, ImportModelPicker } from "@/components/import/ImportModelPicker";
 import { useDensity, useRail, useTheme, type ThemePref } from "@/components/shell/theme";
 import { PageHeader } from "@/components/ui/primitives";
 import { cx } from "@/components/ui/cx";
@@ -141,6 +142,7 @@ const SECTIONS = [
   { id: "alerts", label: "Reminders & alerts" },
   { id: "defaults", label: "Default views" },
   { id: "voice", label: "Voice input" },
+  { id: "import", label: "Statement import" },
   { id: "data", label: "Data" },
 ];
 
@@ -343,9 +345,17 @@ export function SettingsView() {
               Voice input
             </h2>
             <TranscriptionModelPicker value={prefs.transcriptionModel} onChange={set("transcriptionModel")} />
-            <Row label="AI Gateway credits" hint="Used by the OpenAI and Google models above and shared by every AI feature on this app’s gateway key. Each recording’s cost also appears in Ask AI once it’s transcribed.">
+            <Row label="AI Gateway credits" hint="Used by the OpenAI and Google models above and by statement imports, and shared by every AI feature on this app’s gateway key. Each recording’s cost also appears in Ask AI once it’s transcribed.">
               <AiCreditsBalance />
             </Row>
+          </section>
+
+          <section id="import" aria-labelledby="h-import" className="scroll-mt-16">
+            <h2 id="h-import" className="section-title mb-1">
+              Statement import
+            </h2>
+            <ImportModelPicker value={prefs.importModel} onChange={set("importModel")} />
+            <DecisionModelPicker value={prefs.importDecisionModel} onChange={set("importDecisionModel")} />
           </section>
 
           <section id="data" aria-labelledby="h-data" className="scroll-mt-16">

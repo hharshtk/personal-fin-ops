@@ -9,6 +9,7 @@
 import type { Database } from "../client";
 import { equityRepository } from "./equity";
 import { goalRepository } from "./goals";
+import { importRepository } from "./imports";
 import { ledgerQueries } from "./ledger";
 import {
   cardRewardsMapping,
@@ -58,6 +59,7 @@ function repositorySet(db: Database) {
     cardRewards: recordRepository(db, cardRewardsMapping),
     equityPlans: equity.plans,
     equityMarketInputs: equity.marketInputs,
+    imports: importRepository(db),
   };
 }
 

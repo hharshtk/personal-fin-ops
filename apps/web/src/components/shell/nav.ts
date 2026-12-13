@@ -6,6 +6,7 @@ import {
   ClipboardList,
   CreditCard,
   FileChartColumn,
+  FileUp,
   Flag,
   Gauge,
   LayoutGrid,
@@ -38,6 +39,7 @@ export const NAV: NavGroup[] = [
     items: [
       { href: "/accounts", label: "Accounts & cash", icon: Landmark, key: "a" },
       { href: "/transactions", label: "Transactions", icon: ArrowLeftRight, key: "t" },
+      { href: "/import", label: "Import statements", icon: FileUp, key: "u", keywords: "upload bank statement csv excel xlsx pdf paytm phonepe google pay upi" },
       { href: "/budget", label: "Budget & cash flow", icon: Gauge, key: "b" },
     ],
   },

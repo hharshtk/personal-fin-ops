@@ -9,7 +9,7 @@ import { dictationMessage, useDictation, type DictationState } from "@/component
 
 /** Models this page can compare. Each sends the audio to a different provider. */
 const testModels = [
-  { id: GEMINI_TRANSCRIBE_MODEL_ID, name: "Gemini Transcribe 1", destination: "Google Cloud" },
+  { id: GEMINI_TRANSCRIBE_MODEL_ID, name: "Gemini Transcribe 1", destination: "Google" },
   ...["groq/whisper-large-v3-turbo", "groq/whisper-large-v3"].map((id) => {
     const model = transcriptionModel(id);
     if (!model) throw new Error(`Unknown transcription model ${id}`);

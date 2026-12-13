@@ -50,6 +50,8 @@ const preferencesFromRow = (r: PreferencesRow): AccountPreferences => ({
   defaultTxnPeriod: r.defaultTxnPeriod,
   showPaise: r.showPaise,
   transcriptionModel: r.transcriptionModel,
+  importModel: r.importModel,
+  importDecisionModel: r.importDecisionModel,
 });
 
 export function userRepository(db: Database) {

@@ -129,6 +129,7 @@ export const CASH_ACCOUNT_KINDS: readonly Option<CashAccountKind>[] = [
   { value: "savings", label: "Savings account" },
   { value: "current", label: "Current account" },
   { value: "cash", label: "Cash" },
+  { value: "wallet", label: "Wallet (UPI Lite, Paytm, Amazon Pay)" },
   { value: "fd", label: "Fixed deposit" },
   { value: "rd", label: "Recurring deposit" },
 ];
@@ -470,7 +471,7 @@ function readAccount(r: Reader, { today }: ValidationContext): Validation<CashAc
     id: r.id()!,
     kind: kind!,
     name: r.text("name", "a name", { max: 80 })!,
-    institution: r.text("institution", kind === "cash" ? "where it is kept" : "the bank", { max: 80 })!,
+    institution: r.text("institution", kind === "cash" ? "where it is kept" : kind === "wallet" ? "the app or provider" : "the bank", { max: 80 })!,
     mask: kind === "cash" ? undefined : r.mask("mask", { optional: true }),
     currency: readCurrency(r),
     openingBalance: r.money("openingBalance", deposit ? "the current value" : "the balance", { min: deposit ? 0 : -MAX_RECORD_AMOUNT })!,
@@ -683,6 +684,7 @@ function readTransaction(r: Reader, { today }: ValidationContext): Validation<Tr
     note: r.text("note", "the note", { max: 1000, optional: true }),
     source: r.code("source", "the source", ["manual", "imported"] as const, { optional: true }) ?? "manual",
     status: r.code("status", "the status", ["cleared", "pending"] as const, { optional: true }) ?? "cleared",
+    importId: r.ref("importId", "the import", { optional: true }),
   });
 }
 
@@ -731,7 +733,7 @@ export const LOCKED_TRANSACTION_EDITABLE: readonly (keyof Transaction)[] = ["cat
 
 /** Fields the server sets: a client never changes them. */
 export const SERVER_FIELDS: Partial<Record<Collection, readonly string[]>> = {
-  transactions: ["source", "status"],
+  transactions: ["source", "status", "importId"],
 };
 
 /* ───────────── Deleting ───────────── */
@@ -795,7 +797,11 @@ export function deleteBlocker(data: WorkspaceData, collection: Collection, id: s
       break;
     case "transactions": {
       const txn = t.find((x) => x.id === id);
-      if (txn && txn.source !== "manual") return "Transactions from a bank statement can’t be deleted. You can recategorise them or add a note.";
+      if (txn && txn.source !== "manual") {
+        return txn.importId
+          ? "Transactions from a statement you imported can’t be deleted one at a time. Undo the whole import from Import statements, or recategorise them."
+          : "Transactions from a bank statement can’t be deleted. You can recategorise them or add a note.";
+      }
       break;
     }
     case "commitments":

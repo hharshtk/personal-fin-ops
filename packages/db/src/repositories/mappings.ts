@@ -514,6 +514,7 @@ export const transactionMapping: RecordMapping<typeof transactions, Transaction>
     note: nul(t.note),
     source: t.source,
     status: t.status,
+    importId: nul(t.importId),
   }),
   fromRow: (r) =>
     compact({
@@ -532,6 +533,7 @@ export const transactionMapping: RecordMapping<typeof transactions, Transaction>
       note: opt(r.note),
       source: r.source,
       status: r.status,
+      importId: opt(r.importId),
     }),
 };
 

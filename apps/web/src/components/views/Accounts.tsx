@@ -26,7 +26,7 @@ function depositMix(deposits: { kind: string }[]) {
   return [fixed && `${fixed} fixed`, recurring && `${recurring} recurring`].filter(Boolean).join(", ") || `${deposits.length} held`;
 }
 
-const KIND: Record<string, string> = { savings: "Savings", current: "Current", cash: "Cash", fd: "Fixed deposit", rd: "Recurring deposit" };
+const KIND: Record<string, string> = { savings: "Savings", current: "Current", cash: "Cash", wallet: "Wallet", fd: "Fixed deposit", rd: "Recurring deposit" };
 
 export function AccountsView() {
   const ws = useWorkspace();

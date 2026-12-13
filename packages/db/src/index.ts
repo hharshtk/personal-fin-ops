@@ -19,6 +19,8 @@ export type {
   OccurrenceRecord,
   StatementRecord,
 } from "./repositories/mappings";
+export type { ImportRepository, StoredImport } from "./repositories/imports";
 export type { RecordRepository } from "./repositories/records";
 export type { NewUser, UserProfile } from "./repositories/users";
 export type { Workspace } from "./repositories/workspace";
+export type { ImportCreated } from "./schema";

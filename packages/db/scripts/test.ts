@@ -11,6 +11,7 @@ import { migrate } from "drizzle-orm/pglite/migrator";
 import { AS_OF } from "@myfinancespace/core/data";
 import type { Commitment, EsopGrant, Transaction } from "@myfinancespace/core/types";
 import { DEFAULT_ACCOUNT_PREFERENCES } from "@myfinancespace/core/preferences";
+import { categoryRef, initialPlan, parseDelimited, planImport, type ImportFile, type ImportPlan } from "@myfinancespace/core/imports";
 import { createAuth } from "../src/auth";
 import { StorageError } from "../src/errors";
 import { newId } from "../src/ids";
@@ -215,6 +216,64 @@ async function main() {
       ["2026-12-05", 27000, "due"],
       ["2027-01-05", 27000, "due"],
     ]);
+  });
+
+  await step("a statement import commits its records together, and undo and restore move them together", async () => {
+    const file: ImportFile = {
+      fileName: "wallet.csv",
+      format: "csv",
+      tables: [{ name: "wallet", rows: parseDelimited("Date,Details,Account,Amount\n02/11/2026,Paid to Corner Cafe,Wallet,-120.00\n01/11/2026,Add money to Wallet,HDFC Bank,-500.00\n") }],
+    };
+    const importId = newId();
+    const plan: ImportPlan = {
+      ...initialPlan(file),
+      accounts: { Wallet: { action: "create", type: "wallet", name: "Test wallet", institution: "Paytm" }, "HDFC Bank": { action: "existing", id: hdfc } },
+      newCategories: [{ key: "cafe", name: "Cafés", group: "lifestyle" }],
+      fallback: { expense: categoryRef("cafe") },
+      transfers: [{ contains: "add money", counterpart: "Wallet" }],
+    };
+    const draft = await r.imports.create(userId, { id: importId, file, plan: initialPlan(file), rowCount: 3 });
+    assert.equal(draft.status, "draft");
+    assert.deepEqual((await r.imports.create(userId, { id: importId, file, plan, rowCount: 99 })).rowCount, 3);
+    await r.imports.savePlan(userId, importId, plan);
+    assert.deepEqual((await r.imports.get(userId, importId))!.plan, plan);
+    assert.equal(await r.imports.get(other.id, importId), undefined);
+    assert.equal((await r.imports.list(userId)).items[0].id, importId);
+
+    const records = await r.workspace.load(userId, { today: AS_OF });
+    const standIns = planImport(records, file, plan, { today: AS_OF, importId });
+    assert.deepEqual(standIns.problems, []);
+    const ids = Object.fromEntries(standIns.newIds.map((s) => [s, newId()]));
+    const { records: add } = planImport(records, file, plan, { today: AS_OF, importId, ids });
+    // The demo workspace has a transfers category already, so only Cafés is new.
+    assert.deepEqual([add.accounts.length, add.categories.map((c) => c.name), add.transactions.length], [1, ["Cafés"], 2]);
+    const hdfcBefore = await balance(hdfc);
+    await db.transaction(async (tx) => {
+      const rt = createRepositories(tx);
+      for (const a of add.accounts) await rt.cashAccounts.create(userId, a);
+      for (const c of add.categories) await rt.categories.create(userId, c);
+      await rt.transactions.createMany(userId, add.transactions);
+      await rt.imports.markCommitted(userId, importId, { plan, created: { accounts: add.accounts.map((a) => a.id), categories: add.categories.map((c) => c.id) }, transactionCount: 2 });
+    });
+    const wallet = add.accounts[0].id;
+    assert.equal(await balance(hdfc), hdfcBefore - 500);
+    assert.equal(await balance(wallet), 380);
+    assert.equal((await r.transactions.get(userId, add.transactions[0].id))!.importId, importId);
+    assert.equal((await r.imports.transactionIds(userId, importId)).length, 2);
+    await assert.rejects(r.imports.savePlan(userId, importId, plan), storageCode("not_found"));
+    // A transaction can't claim another user's import.
+    await assert.rejects(r.transactions.create(other.id, { ...spend, id: newId(), importId }), (e) => pgCode(e) === "23503");
+
+    await r.imports.remove(userId, importId, { accounts: [wallet], categories: add.categories.map((c) => c.id) });
+    assert.equal(await balance(hdfc), hdfcBefore);
+    assert.equal(await r.cashAccounts.get(userId, wallet), undefined);
+    assert.equal((await r.imports.list(userId)).items.find((i) => i.id === importId), undefined);
+    assert.equal((await r.imports.get(userId, importId))!.deleted, true);
+
+    await r.imports.restore(userId, importId);
+    assert.equal(await balance(hdfc), hdfcBefore - 500);
+    assert.equal(await balance(wallet), 380);
+    assert.equal((await r.imports.transactionIds(userId, importId)).length, 2);
   });
 
   const auth = createAuth({ db, secret: "test-secret-that-is-at-least-32-characters", baseURL: "http://localhost:4000" });

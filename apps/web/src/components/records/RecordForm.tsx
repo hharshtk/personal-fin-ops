@@ -91,7 +91,18 @@ function replacementPatch(current: object, next: object): Record<string, unknown
  * validates what was typed (the server runs the same check), and the change
  * saves through the API as a command.
  */
-export function RecordForm<C extends Collection>({ spec, recordId, preset }: { spec: FormSpec<C>; recordId?: string; preset?: Record<string, unknown> }) {
+export function RecordForm<C extends Collection>({
+  spec,
+  recordId,
+  preset,
+  newId,
+}: {
+  spec: FormSpec<C>;
+  recordId?: string;
+  preset?: Record<string, unknown>;
+  /** The id a new record gets, for a caller that watches for it to be saved. */
+  newId?: string;
+}) {
   const ws = useWorkspace();
   const records = useRecords();
   const { closeInspector, inspect } = useUI();
@@ -128,21 +139,21 @@ export function RecordForm<C extends Collection>({ spec, recordId, preset }: { s
       </div>
     );
   }
-  return <FormBody key={recordId ?? `new-${JSON.stringify(preset ?? {})}`} spec={spec} existing={existing} preset={preset} />;
+  return <FormBody key={recordId ?? `new-${newId ?? ""}-${JSON.stringify(preset ?? {})}`} spec={spec} existing={existing} preset={preset} newId={newId} />;
 }
 
 function article(noun: string) {
   return /^[aeiou]/i.test(noun) ? "an" : "a";
 }
 
-function FormBody<C extends Collection>({ spec, existing, preset }: { spec: FormSpec<C>; existing?: RecordTypes[C]; preset?: Record<string, unknown> }) {
+function FormBody<C extends Collection>({ spec, existing, preset, newId }: { spec: FormSpec<C>; existing?: RecordTypes[C]; preset?: Record<string, unknown>; newId?: string }) {
   const ws = useWorkspace();
   const records = useRecords();
   const { inspect, inspectorBack, canGoBack, closeInspector, toast } = useUI();
   const uid = useId();
   const editing = Boolean(existing);
   const noun = RECORD_NOUNS[spec.collection];
-  const [id] = useState(() => existing?.id ?? newRecordId());
+  const [id] = useState(() => existing?.id ?? newId ?? newRecordId());
   const [draft, setDraft] = useState<Draft>(() => (existing ? spec.fromRecord(existing, ws) : spec.blank(ws, preset)));
   const [submitted, setSubmitted] = useState(false);
   const set = (key: string, value: Draft[string]) => setDraft((d) => ({ ...d, [key]: value }));

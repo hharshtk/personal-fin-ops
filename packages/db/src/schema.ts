@@ -42,6 +42,7 @@ import {
   varchar,
 } from "drizzle-orm/pg-core";
 import type { NumberSystem } from "@myfinancespace/core/format";
+import type { ImportFile, ImportFormat, ImportPlan, ImportStatus } from "@myfinancespace/core/imports";
 import { DEFAULT_ACCOUNT_PREFERENCES, type AccountPreferences } from "@myfinancespace/core/preferences";
 import type {
   AssetClass,
@@ -186,6 +187,8 @@ export const userPreferences = pgTable(
     defaultTxnPeriod: text("default_txn_period").$type<AccountPreferences["defaultTxnPeriod"]>().notNull().default(PREFS.defaultTxnPeriod),
     showPaise: boolean("show_paise").notNull().default(PREFS.showPaise),
     transcriptionModel: text("transcription_model").notNull().default(PREFS.transcriptionModel),
+    importModel: text("import_model").notNull().default(PREFS.importModel),
+    importDecisionModel: text("import_decision_model").notNull().default(PREFS.importDecisionModel),
     createdAt: created(),
     updatedAt: updated(),
   },
@@ -660,6 +663,47 @@ export const billOccurrences = pgTable(
   ],
 );
 
+/* ───────────── Statement imports ───────────── */
+
+/** What a commit added besides its transactions, so undoing it can take those away too. */
+export interface ImportCreated {
+  accounts: string[];
+  categories: string[];
+}
+
+/**
+ * A statement the user uploaded, read into tables of text, and the plan that
+ * turns it into records (`@myfinancespace/core/imports`). It stays a draft
+ * while the import agent and the user work out the plan. Once committed, its
+ * transactions point back at it (`transactions.import_id`), so undoing the
+ * import soft-deletes them together. The file is the user's own statement,
+ * kept so the server, not the client, builds the records it commits.
+ */
+export const statementImports = pgTable(
+  "statement_imports",
+  {
+    id: id(),
+    userId: owner(),
+    fileName: text("file_name").notNull(),
+    format: text("format").$type<ImportFormat>().notNull(),
+    status: text("status").$type<ImportStatus>().notNull().default("draft"),
+    file: jsonb("file").$type<ImportFile>().notNull(),
+    rowCount: integer("row_count").notNull(),
+    readByModel: boolean("read_by_model").notNull().default(false),
+    plan: jsonb("plan").$type<ImportPlan>().notNull(),
+    created: jsonb("created").$type<ImportCreated>(),
+    transactionCount: integer("transaction_count"),
+    committedAt: instant("committed_at"),
+    ...timestamps(),
+  },
+  (t): PgTableExtraConfigValue[] => [
+    ...ownedTable("statement_imports", t),
+    // Listed newest first; UUIDv7 ids sort by when they were made.
+    index("statement_imports_user_id_id_idx").on(t.userId, t.id).where(live(t)),
+    nonNegative("statement_imports", t.rowCount, t.transactionCount),
+  ],
+);
+
 /* ───────────── Transactions ───────────── */
 
 /**
@@ -687,6 +731,8 @@ export const transactions = pgTable(
     note: text("note"),
     source: text("source").$type<Transaction["source"]>().notNull(),
     status: text("status").$type<Transaction["status"]>().notNull(),
+    /** The statement import that added it. Undoing the import soft-deletes it. */
+    importId: ref("import_id"),
     ...timestamps(),
   },
   (t): PgTableExtraConfigValue[] => [
@@ -696,12 +742,14 @@ export const transactions = pgTable(
     sameUser("transactions_category", t, t.categoryId, categories),
     sameUser("transactions_commitment", t, t.commitmentId, commitments),
     sameUser("transactions_occurrence", t, t.occurrenceId, billOccurrences),
+    sameUser("transactions_import", t, t.importId, statementImports),
     ...linkConstraints("transactions", t),
     // Scanned backwards for newest-first pages (occurred_on desc, id desc).
     index("transactions_user_id_occurred_on_idx").on(t.userId, t.occurredOn, t.id).where(live(t)),
     index("transactions_user_id_account_id_idx").on(t.userId, t.accountId, t.occurredOn),
     index("transactions_user_id_counterparty_idx").on(t.userId, t.counterpartyAccountId).where(sql`${t.counterpartyAccountId} is not null`),
     index("transactions_occurrence_id_idx").on(t.occurrenceId).where(sql`${t.occurrenceId} is not null`),
+    index("transactions_import_id_idx").on(t.userId, t.importId).where(sql`${t.importId} is not null`),
     currencyCheck("transactions", t.currency),
     check("transactions_counterparty_check", sql`${t.counterpartyAccountId} is distinct from ${t.accountId}`),
   ],

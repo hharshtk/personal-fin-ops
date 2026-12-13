@@ -4,6 +4,7 @@
  * stay on each device and are not here.
  */
 import type { NumberSystem } from "./format";
+import { IMPORT_DECISION_MODELS, IMPORT_DEFAULT_DECISION_MODEL, IMPORT_DEFAULT_MODEL, IMPORT_MODELS } from "./import-models";
 import { TRANSCRIPTION_DEFAULT_MODEL, TRANSCRIPTION_MODELS } from "./transcription";
 
 export interface AccountPreferences {
@@ -17,6 +18,10 @@ export interface AccountPreferences {
   showPaise: boolean;
   /** An AI Gateway model id from TRANSCRIPTION_MODELS. */
   transcriptionModel: string;
+  /** The model that runs statement imports, an AI Gateway id from IMPORT_MODELS. */
+  importModel: string;
+  /** The model that files an import's payees one at a time, an AI Gateway id from IMPORT_DECISION_MODELS. */
+  importDecisionModel: string;
 }
 
 export const DEFAULT_ACCOUNT_PREFERENCES: AccountPreferences = {
@@ -30,6 +35,8 @@ export const DEFAULT_ACCOUNT_PREFERENCES: AccountPreferences = {
   showPaise: false,
   // The cheapest model, so a reset never costs more.
   transcriptionModel: TRANSCRIPTION_DEFAULT_MODEL,
+  importModel: IMPORT_DEFAULT_MODEL,
+  importDecisionModel: IMPORT_DEFAULT_DECISION_MODEL,
 };
 
 const PREFERENCE_CHOICES: { [K in keyof AccountPreferences]: (v: unknown) => boolean } = {
@@ -42,6 +49,8 @@ const PREFERENCE_CHOICES: { [K in keyof AccountPreferences]: (v: unknown) => boo
   defaultTxnPeriod: (v) => v === "month" || v === "90d" || v === "fy" || v === "all",
   showPaise: (v) => typeof v === "boolean",
   transcriptionModel: (v) => typeof v === "string" && TRANSCRIPTION_MODELS.some((m) => m.id === v),
+  importModel: (v) => typeof v === "string" && IMPORT_MODELS.some((m) => m.id === v),
+  importDecisionModel: (v) => typeof v === "string" && IMPORT_DECISION_MODELS.some((m) => m.id === v),
 };
 
 /**

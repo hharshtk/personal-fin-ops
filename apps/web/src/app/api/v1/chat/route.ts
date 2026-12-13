@@ -1,4 +1,4 @@
-import { convertToModelMessages, safeValidateUIMessages, type UIMessage } from "ai";
+import { convertToModelMessages, createUIMessageStreamResponse, safeValidateUIMessages, toUIMessageStream, type UIMessage } from "ai";
 import { DEFAULT_ACCOUNT_PREFERENCES } from "@myfinancespace/core/preferences";
 import { createWorkspace } from "@myfinancespace/core/workspace";
 import { apiError, failure, readJson } from "@/server/api";
@@ -50,15 +50,17 @@ export async function POST(request: Request) {
     // A proposal still on screen when the user wrote again has no answer yet; the model doesn't need it.
     const prompt = await convertToModelMessages(messages, { tools: assistant.tools, ignoreIncompleteToolCalls: true });
     const result = await assistant.stream({ prompt, abortSignal: request.signal });
-    return result.toUIMessageStreamResponse({
+    const stream = toUIMessageStream({
+      stream: result.stream,
+      tools: assistant.tools,
       originalMessages: messages,
-      headers: { "Cache-Control": "no-store" },
       onError: (error) => {
         // Name and message only: provider errors can carry the request, which holds the user's records.
         console.error("chat.send failed:", error instanceof Error ? `${error.name}: ${error.message}` : error);
         return "The assistant couldn’t answer. Try again.";
       },
     });
+    return createUIMessageStreamResponse({ stream, headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return failure(error, "chat.send");
   }

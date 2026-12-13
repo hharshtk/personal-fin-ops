@@ -171,7 +171,13 @@ export function Inspector({ modal }: { modal: boolean }) {
         inspector.collection === "transactions" ? (
           inspector.recordId ? <TransactionForm key={`edit-${inspector.recordId}`} editId={inspector.recordId} /> : <TransactionForm key="new" />
         ) : (
-          <RecordForm key={`${inspector.collection}:${inspector.id}`} spec={formSpec(inspector.collection)} recordId={inspector.recordId} preset={inspector.preset} />
+          <RecordForm
+            key={`${inspector.collection}:${inspector.id}:${inspector.newId ?? ""}`}
+            spec={formSpec(inspector.collection)}
+            recordId={inspector.recordId}
+            preset={inspector.preset}
+            newId={inspector.newId}
+          />
         );
       break;
     case "edit-transaction":

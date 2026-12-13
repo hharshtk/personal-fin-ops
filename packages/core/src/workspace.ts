@@ -284,6 +284,7 @@ export function createWorkspace(data: WorkspaceData, today: ISODate) {
     const a = accountMap.get(id);
     if (a) {
       if (a.kind === "cash") return "Cash";
+      if (a.kind === "wallet") return a.name;
       const bank = a.institution === "State Bank of India" ? "SBI" : a.institution.replace(" Bank", "");
       return `${bank} ${a.kind === "fd" ? "FD" : a.kind === "rd" ? "RD" : a.kind === "current" ? "Current" : "Savings"}`;
     }
@@ -294,7 +295,7 @@ export function createWorkspace(data: WorkspaceData, today: ISODate) {
 
   /** Accounts and cards that carry everyday transactions (deposits don't). */
   const ledgerAccountIds = [
-    ...cashAccounts.filter((a) => a.kind === "savings" || a.kind === "current" || a.kind === "cash").map((a) => a.id),
+    ...cashAccounts.filter((a) => a.kind === "savings" || a.kind === "current" || a.kind === "cash" || a.kind === "wallet").map((a) => a.id),
     ...cards.map((c) => c.id),
   ];
 

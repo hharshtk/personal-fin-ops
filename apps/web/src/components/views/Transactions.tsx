@@ -2,7 +2,8 @@
 
 import { useRouter, useSearchParams, usePathname } from "next/navigation";
 import { useState } from "react";
-import { Download, PenLine, Plus, SearchX, StickyNote, X } from "lucide-react";
+import { Download, FileUp, PenLine, Plus, SearchX, StickyNote, X } from "lucide-react";
+import Link from "next/link";
 import type { Transaction } from "@myfinancespace/core/types";
 import { formatDate, formatMoney } from "@myfinancespace/core/format";
 import { filterTransactions, periodRange, resolvePeriod, transactionTotals, viewAmount } from "@myfinancespace/core/transactions";
@@ -113,6 +114,9 @@ export function TransactionExplorer() {
             <button type="button" className="btn" onClick={download} disabled={!rows.length}>
               <Download size={14} aria-hidden /> Download CSV
             </button>
+            <Link href="/import" className="btn">
+              <FileUp size={14} aria-hidden /> Import statement
+            </Link>
             <button type="button" className="btn btn-primary" onClick={() => inspect({ kind: "new-transaction", id: "new", preset: account ? { accountId: account } : undefined })}>
               <Plus size={14} strokeWidth={2.4} aria-hidden /> Add transaction
             </button>
