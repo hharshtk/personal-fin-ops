@@ -43,6 +43,13 @@
       "when": 1797146012129,
       "tag": "0005_import_decision_model_preference",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797176453722,
+      "tag": "0006_transcription_model_default",
+      "breakpoints": true
     }
   ]
 }

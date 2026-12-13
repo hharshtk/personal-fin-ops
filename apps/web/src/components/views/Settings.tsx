@@ -5,7 +5,7 @@ import { RotateCw, X } from "lucide-react";
 import { confirmsReset, RESET_CONFIRMATION } from "@myfinancespace/core/commands";
 import type { AiCredits } from "@myfinancespace/core/ai-credits";
 import { formatDate, formatMoney, formatUsd, fyLabel } from "@myfinancespace/core/format";
-import { TRANSCRIPTION_MODELS } from "@myfinancespace/core/transcription";
+import { TRANSCRIPTION_DEFAULT_MODEL, TRANSCRIPTION_MODELS, transcriptionModel } from "@myfinancespace/core/transcription";
 import { usePrefs, useUI, useWorkspaceReset, type Prefs } from "@/components/workspace/state";
 import { CategoriesSection } from "@/components/records/Categories";
 import { DecisionModelPicker, ImportModelPicker } from "@/components/import/ImportModelPicker";
@@ -61,22 +61,24 @@ function Seg<T extends string>({ value, options, onChange, label }: { value: T; 
 
 function TranscriptionModelPicker({ value, onChange }: { value: string; onChange: (id: string) => void }) {
   const cheapest = Math.min(...TRANSCRIPTION_MODELS.map((model) => Number(model.usdPerMinute)));
+  // A replaced id (Groq's Whisper models) shows as the model that now answers for it.
+  const current = transcriptionModel(value)?.id ?? value;
   return (
     <fieldset className="py-3.5">
       <legend className="text-sm font-medium text-ink">Transcription model</legend>
       <p className="mt-0.5 max-w-[60ch] text-xs text-ink-3">
-        Turns what you say in Ask AI into text. Groq models bill your Groq account, which has a free plan with a daily allowance. OpenAI and Google models run through Vercel AI Gateway and bill your gateway credits. Prices are approximate, per minute of audio.
+        Turns what you say to the assistant into text. Every model runs through Vercel AI Gateway and bills its credits. If your choice is busy, another model transcribes that clip. Prices are approximate, per minute of audio.
       </p>
       <div className="mt-3 divide-y divide-rule border-y border-rule">
         {TRANSCRIPTION_MODELS.map((model) => (
           <label key={model.id} className="flex min-h-11 cursor-pointer items-center gap-3 px-2 py-2 hover:bg-paper-2 has-checked:bg-pen-wash">
-            <input type="radio" name="transcription-model" value={model.id} checked={value === model.id} onChange={() => onChange(model.id)} className="size-4 shrink-0" />
+            <input type="radio" name="transcription-model" value={model.id} checked={current === model.id} onChange={() => onChange(model.id)} className="size-4 shrink-0" />
             <span className="min-w-0 flex-1">
               <span className="block text-sm font-medium text-ink">{model.name}</span>
               <span className="block text-xs text-ink-3">
                 {[
                   model.provider,
-                  model.freePlan && "free plan",
+                  model.id === TRANSCRIPTION_DEFAULT_MODEL && "recommended",
                   Number(model.usdPerMinute) === cheapest && "lowest cost",
                   model.retiresOn && `retires ${formatDate(model.retiresOn)}`,
                 ]
@@ -507,7 +509,7 @@ export function SettingsView() {
               Voice input
             </h2>
             <TranscriptionModelPicker value={prefs.transcriptionModel} onChange={set("transcriptionModel")} />
-            <Row label="AI Gateway credits" hint="Used by the OpenAI and Google models above and by statement imports, and shared by every AI feature on this app’s gateway key. Each recording’s cost also appears in Ask AI once it’s transcribed.">
+            <Row label="AI Gateway credits" hint="Used by voice input, the assistant and statement imports, and shared by every AI feature on this app’s gateway key. Each recording’s cost also appears in Ask AI once it’s transcribed.">
               <AiCreditsBalance />
             </Row>
           </section>

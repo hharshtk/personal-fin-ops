@@ -1,0 +1,1 @@
+ALTER TABLE "user_preferences" ALTER COLUMN "transcription_model" SET DEFAULT 'spacexai/grok-stt';

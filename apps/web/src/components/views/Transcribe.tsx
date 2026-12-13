@@ -3,19 +3,12 @@
 import { useEffect, useRef, useState } from "react";
 import { Mic, Square } from "lucide-react";
 import { countLabel, formatPct, formatUsd } from "@myfinancespace/core/format";
-import { GEMINI_TRANSCRIBE_MODEL_ID, TRANSCRIPTION_MAX_SECONDS, transcriptionModel, type Transcription } from "@myfinancespace/core/transcription";
+import { TRANSCRIPTION_MAX_SECONDS, TRANSCRIPTION_MODELS, type Transcription } from "@myfinancespace/core/transcription";
 import { wordErrorRate } from "@myfinancespace/core/word-error-rate";
 import { dictationMessage, useDictation, type DictationState } from "@/components/chat/useDictation";
 
-/** Models this page can compare. Each sends the audio to a different provider. */
-const testModels = [
-  { id: GEMINI_TRANSCRIBE_MODEL_ID, name: "Gemini Transcribe 1", destination: "Google" },
-  ...["groq/whisper-large-v3-turbo", "groq/whisper-large-v3"].map((id) => {
-    const model = transcriptionModel(id);
-    if (!model) throw new Error(`Unknown transcription model ${id}`);
-    return { id, name: model.name, destination: model.provider };
-  }),
-];
+/** Models this page can compare: every voice input model. Each sends the audio through AI Gateway to its provider. */
+const testModels = TRANSCRIPTION_MODELS.map((model) => ({ id: model.id, name: model.name, destination: model.provider }));
 
 const statusLabels: Record<Exclude<DictationState, "transcribing">, string> = {
   idle: "Ready to record",
@@ -67,13 +60,13 @@ export function TranscribeView() {
   const accuracy = take && wordErrorRate(reference, take.transcript.text);
   const languages = take?.transcript.languageCodes?.join(", ");
   const takeModel = take && (testModels.find((model) => model.id === take.transcript.model)?.name ?? take.transcript.model);
-  const cost = take && (take.transcript.cost ?? take.transcript.estimatedCost);
+  const cost = take?.transcript.cost;
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-7 sm:px-6 md:py-10">
       <header className="mb-6 max-w-prose md:mb-8">
         <h1 className="text-3xl font-semibold tracking-tight md:text-4xl">Voice transcription</h1>
-        <p className="mt-2 text-base text-ink-2">Record a clip with Gemini Transcribe 1 or Groq’s Whisper models and check how quickly and accurately each captures your speech.</p>
+        <p className="mt-2 text-base text-ink-2">Record a clip with any voice input model and check how quickly and accurately each captures your speech.</p>
       </header>
 
       <div className="grid overflow-hidden rounded-md border border-rule-2 md:grid-cols-5">
@@ -113,7 +106,7 @@ export function TranscribeView() {
           </div>
           {error ? (
             <p className="mt-3 text-sm text-ink" role="alert">
-              {error === "model_unavailable" ? `${selected.name} isn’t configured on this server.` : dictationMessage(error)}
+              {dictationMessage(error)}
             </p>
           ) : (
             <p className="mt-3 text-sm text-ink-2">Record up to {TRANSCRIPTION_MAX_SECONDS / 60} minutes. Your audio is sent to {selected.destination} when the recording stops.</p>
@@ -151,7 +144,7 @@ export function TranscribeView() {
               </div>
               {cost && (
                 <div>
-                  <dt className="text-sm text-ink-2">{take.transcript.cost ? "Cost" : "Estimated cost"}</dt>
+                  <dt className="text-sm text-ink-2">Cost</dt>
                   <dd className="num text-xl font-semibold">{formatUsd(cost.amount)}</dd>
                 </div>
               )}

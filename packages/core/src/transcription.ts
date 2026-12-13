@@ -5,117 +5,82 @@ import type { ISODate } from "./types";
  * Contract for `transcriptions.create`: POST /api/v1/transcriptions.
  *
  * Request: multipart/form-data with a file field, `audio`, and an optional
- * text field, `model` (a `TRANSCRIPTION_MODELS` id or `GEMINI_TRANSCRIBE_MODEL_ID`; defaults to
- * `TRANSCRIPTION_DEFAULT_MODEL`, or the first model the server can run).
+ * text field, `model` (a `TRANSCRIPTION_MODELS` id, or a replaced id from
+ * `REPLACED_TRANSCRIPTION_MODELS`; defaults to `TRANSCRIPTION_DEFAULT_MODEL`).
  * Response 200: `Transcription`. Errors: `ApiErrorBody` whose code is a
  * `TranscriptionErrorCode`.
  *
- * Nothing is stored. The server forwards the clip to the speech model and
- * keeps no copy, so the command needs no client-supplied id.
+ * Nothing is stored. The server forwards the clip to the speech model through
+ * Vercel AI Gateway and keeps no copy, so the command needs no client-supplied id.
  */
 
 export interface Transcription {
   text: string;
-  /** The model that produced the text. */
+  /** The model that produced the text. When the requested model was busy, this is the one that stood in for it. */
   model: string;
   /** BCP-47 language codes, when reported by the provider. */
   languageCodes?: string[];
-  /** What the service billed for this clip, when it reports it (AI Gateway does). */
+  /** What AI Gateway billed for this clip, when it reports it. */
   cost?: PreciseMoney;
-  /** The clip's cost at list price, for services that don't report a bill (Groq). */
+  /** @deprecated No longer sent. It was the list-price estimate for Groq's models, which reported no bill; every model now runs on AI Gateway, which reports `cost`. */
   estimatedCost?: PreciseMoney;
 }
 
-/** The service the server calls. Each needs its own key on the server. */
-export type TranscriptionService = "ai-gateway" | "groq";
-
 export interface TranscriptionModel {
-  /** Stable id clients store and send. */
+  /** Stable id clients store and send: the model's AI Gateway id. */
   id: string;
-  service: TranscriptionService;
-  /** The model id within that service. */
-  serviceModel: string;
   name: string;
   /** Who receives the audio. */
   provider: string;
-  /** Approximate USD per minute of audio, from list prices and measurements on 23 Nov 2026. */
+  /** Approximate USD per minute of audio, from list prices and measured bills on 13 Dec 2026. */
   usdPerMinute: string;
-  /** Shorter clips are billed as this many seconds. */
-  minimumBilledSeconds?: number;
-  /** The service has a free plan with a daily allowance. */
-  freePlan?: boolean;
   /** The provider removes the model on this date. */
   retiresOn?: ISODate;
 }
 
 /**
- * Models that read browser recordings (webm and mp4) and come from providers
- * that don't train on the audio. Cheapest first. Removing an id is a
- * breaking change (Article 5), so a model the provider retires stays listed
- * with `retiresOn` until clients have moved off it.
+ * Models that read browser recordings (webm and mp4), run through Vercel AI
+ * Gateway on the server's one key, and come from providers that neither
+ * train on nor keep the audio. Cheapest first. Removing an id is a breaking
+ * change (Article 5), so a retired model's id moves to
+ * `REPLACED_TRANSCRIPTION_MODELS` instead.
+ *
+ * Tried on 13 Dec 2026 with English, Hindi and Hinglish clips recorded as
+ * webm. Grok STT was the fastest (under a second) and kept brand names and
+ * English words in Latin script ("Swiggy पे 450 रुपये का order"), which the
+ * assistant reads best. GPT-4o mini Transcribe misheard brand names
+ * ("Zomato" as "टमाटर"), and it and Voxtral wrote rupee amounts as dollars,
+ * so Voxtral isn't listed. Microsoft's MAI-Transcribe refuses webm.
  */
 export const TRANSCRIPTION_MODELS: readonly TranscriptionModel[] = [
-  {
-    id: "groq/whisper-large-v3-turbo",
-    service: "groq",
-    serviceModel: "whisper-large-v3-turbo",
-    name: "Whisper Large v3 Turbo",
-    provider: "Groq",
-    usdPerMinute: "0.000667",
-    minimumBilledSeconds: 10,
-    freePlan: true,
-  },
-  {
-    id: "openai/gpt-4o-mini-transcribe",
-    service: "ai-gateway",
-    serviceModel: "openai/gpt-4o-mini-transcribe",
-    name: "GPT-4o mini Transcribe",
-    provider: "OpenAI",
-    usdPerMinute: "0.0017",
-    retiresOn: "2027-02-26",
-  },
-  {
-    id: "groq/whisper-large-v3",
-    service: "groq",
-    serviceModel: "whisper-large-v3",
-    name: "Whisper Large v3",
-    provider: "Groq",
-    usdPerMinute: "0.00185",
-    minimumBilledSeconds: 10,
-    freePlan: true,
-  },
-  {
-    id: "openai/gpt-4o-transcribe",
-    service: "ai-gateway",
-    serviceModel: "openai/gpt-4o-transcribe",
-    name: "GPT-4o Transcribe",
-    provider: "OpenAI",
-    usdPerMinute: "0.0034",
-    retiresOn: "2027-02-26",
-  },
-  { id: "openai/gpt-transcribe", service: "ai-gateway", serviceModel: "openai/gpt-transcribe", name: "GPT Transcribe", provider: "OpenAI", usdPerMinute: "0.0045" },
-  { id: "google/gemini-3.5-transcribe", service: "ai-gateway", serviceModel: "google/gemini-3.5-transcribe", name: "Gemini 3.5 Transcribe", provider: "Google", usdPerMinute: "0.0049" },
+  { id: "spacexai/grok-stt", name: "Grok STT", provider: "xAI", usdPerMinute: "0.00168" },
+  { id: "openai/gpt-4o-mini-transcribe", name: "GPT-4o mini Transcribe", provider: "OpenAI", usdPerMinute: "0.0017", retiresOn: "2027-02-26" },
+  { id: "openai/gpt-4o-transcribe", name: "GPT-4o Transcribe", provider: "OpenAI", usdPerMinute: "0.0034", retiresOn: "2027-02-26" },
+  { id: "google/gemini-transcribe-1", name: "Gemini Transcribe 1", provider: "Google", usdPerMinute: "0.0035" },
+  { id: "openai/gpt-transcribe", name: "GPT Transcribe", provider: "OpenAI", usdPerMinute: "0.0045" },
+  { id: "google/gemini-3.5-transcribe", name: "Gemini 3.5 Transcribe", provider: "Google", usdPerMinute: "0.0049" },
 ];
 
-export const TRANSCRIPTION_DEFAULT_MODEL = "groq/whisper-large-v3-turbo";
+export const TRANSCRIPTION_DEFAULT_MODEL = "spacexai/grok-stt";
 
-/** Explicit opt-in for the transcription test page, outside the chat model picker. */
+/**
+ * Ids clients may still have stored or send, for models the server no longer
+ * runs, and the model that answers in their place. Groq's Whisper models ran
+ * outside AI Gateway until 13 Dec 2026, when every model moved onto it.
+ */
+export const REPLACED_TRANSCRIPTION_MODELS: Readonly<Record<string, string>> = {
+  "groq/whisper-large-v3-turbo": TRANSCRIPTION_DEFAULT_MODEL,
+  "groq/whisper-large-v3": TRANSCRIPTION_DEFAULT_MODEL,
+};
+
 export const GEMINI_TRANSCRIBE_MODEL = "gemini-transcribe-1";
 export const GEMINI_TRANSCRIBE_MODEL_ID = `google/${GEMINI_TRANSCRIBE_MODEL}`;
 
-/**
- * A clip's cost at list price, for services that don't report what they
- * billed. A display estimate, not a ledger amount: sub-cent, so it can't go
- * through minor-unit rounding.
- */
-export function estimateTranscriptionCost(model: TranscriptionModel, seconds: number): PreciseMoney | undefined {
-  if (!Number.isFinite(seconds) || seconds <= 0) return undefined;
-  const billedSeconds = Math.max(seconds, model.minimumBilledSeconds ?? 0);
-  const usd = (billedSeconds / 60) * Number(model.usdPerMinute);
-  return { amount: usd.toFixed(10).replace(/\.?0+$/, ""), currency: "USD" };
-}
-
-export const transcriptionModel = (id: string) => TRANSCRIPTION_MODELS.find((model) => model.id === id);
+/** The model `id` names, following a replaced id to the model that now answers for it. */
+export const transcriptionModel = (id: string) => {
+  const current = REPLACED_TRANSCRIPTION_MODELS[id] ?? id;
+  return TRANSCRIPTION_MODELS.find((model) => model.id === current);
+};
 
 export const TRANSCRIPTION_AUDIO_FIELD = "audio";
 export const TRANSCRIPTION_MODEL_FIELD = "model";
@@ -148,8 +113,9 @@ export type TranscriptionErrorCode =
   | "audio_too_large" // over TRANSCRIPTION_MAX_BYTES
   | "audio_unsupported_type" // not one of TRANSCRIPTION_MEDIA_TYPES
   | "model_unsupported" // `model` isn't a TRANSCRIPTION_MODELS id
-  | "model_unavailable" // the server has no key for that model's service
+  | "model_unavailable" // the server can't run that model; no longer sent, since every model runs on AI Gateway
   | "no_speech" // the model found nothing to transcribe
+  | "rate_limited" // the model and its stand-in are both at their requests-a-minute limit; retry after a minute
   | "transcription_failed"; // the speech service failed; safe to retry
 
 /**

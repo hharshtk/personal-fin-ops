@@ -32,7 +32,7 @@ export function needsCredit(error: unknown): boolean {
 }
 
 /** Routes each call only to providers that don't train on prompts. */
-const noPromptTraining: LanguageModelMiddleware = {
+export const noPromptTraining: LanguageModelMiddleware = {
   specificationVersion: "v4",
   transformParams: async ({ params }) => ({
     ...params,
@@ -40,15 +40,15 @@ const noPromptTraining: LanguageModelMiddleware = {
   }),
 };
 
-/* ───────────── Statements stay out of the logs ───────────── */
+/* ───────────── Statements and records stay out of the logs ───────────── */
 
 /**
  * A provider's error carries the request it refused, which holds the user's
- * statement, and its response, which can quote it. The SDK logs a failed
- * stream's error whole, so the error is stripped of both before it leaves the
- * model, keeping what the retry needs (status, headers, retryable).
+ * statement or records, and its response, which can quote them. The SDK logs
+ * a failed stream's error whole, so the error is stripped of both before it
+ * leaves the model, keeping what the retry needs (status, headers, retryable).
  */
-const REMOVED = "[removed: it holds the user's statement]";
+const REMOVED = "[removed: it holds the user's financial records]";
 
 type Streamed = Awaited<ReturnType<NonNullable<LanguageModelMiddleware["wrapStream"]>>>;
 type StreamPart = Streamed["stream"] extends ReadableStream<infer P> ? P : never;

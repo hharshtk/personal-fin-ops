@@ -10,7 +10,6 @@
     "typecheck": "next typegen && tsc --noEmit"
   },
   "dependencies": {
-    "@ai-sdk/groq": "^4.0.95",
     "@ai-sdk/react": "^4.0.201",
     "@myfinancespace/core": "*",
     "@myfinancespace/db": "*",

@@ -1,6 +1,7 @@
 import { DefaultChatTransport, type UIMessage } from "ai";
 import type {
   AssistantOverview,
+  AssistantReplyMetadata,
   CategoryTotalsQuery,
   CategoryTotalsResult,
   ProposalOutcome,
@@ -17,7 +18,8 @@ export type AssistantTools = {
   totalsByCategory: { input: CategoryTotalsQuery; output: CategoryTotalsResult };
 };
 
-export type AssistantMessage = UIMessage<never, never, AssistantTools>;
+/** Assistant messages carry what their reply used and cost (`AssistantReplyMetadata`). */
+export type AssistantMessage = UIMessage<AssistantReplyMetadata, never, AssistantTools>;
 
 export type ProposalPart = Extract<AssistantMessage["parts"][number], { type: "tool-proposeTransactions" }>;
 

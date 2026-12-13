@@ -15,6 +15,7 @@
  * Everything here is pure, so the web app, the phone apps and the server
  * resolve a proposal and answer a query the same way.
  */
+import type { PreciseMoney } from "./api";
 import { DRAFT_METHODS, draftKindOf, filterTransactions, periodRange, resolvePeriod, transactionTotals, TYPE_GROUPS } from "./transactions";
 import type { TransactionDraft, TransactionKind, TxnFilter } from "./transactions";
 import type { CategoryGroup, ISODate, PaymentMethod, Transaction, TxnType } from "./types";
@@ -27,6 +28,39 @@ export const ASSISTANT_TOOLS = {
   findTransactions: "findTransactions",
   totalsByCategory: "totalsByCategory",
 } as const;
+
+/* ───────────── What a reply cost ───────────── */
+
+/**
+ * What `chat.send` reports about a reply, as the assistant message's AI SDK
+ * metadata: `model` when the reply starts, the rest once it ends. Every field
+ * is optional, and a client shows what it gets. The web app shows it in
+ * development only.
+ */
+export interface AssistantReplyMetadata {
+  /** The AI Gateway model id that wrote the reply. */
+  model?: string;
+  /** The host AI Gateway sent the last model call to, such as `togetherai`. */
+  provider?: string;
+  /** Model calls the reply took: one, plus one after each round of tool calls. */
+  steps?: number;
+  /** Tokens over every model call in the reply. */
+  usage?: AssistantReplyUsage;
+  /** What AI Gateway billed for the reply's model calls, when it reports it. Sub-cent, so a display figure, not a ledger amount. */
+  cost?: PreciseMoney;
+  /** From the reply's start to its end, on the server. */
+  durationMs?: number;
+}
+
+export interface AssistantReplyUsage {
+  inputTokens?: number;
+  /** Input tokens the provider read from its prompt cache, which bill for less. */
+  cachedInputTokens?: number;
+  outputTokens?: number;
+  /** Output tokens spent thinking before answering. */
+  reasoningTokens?: number;
+  totalTokens?: number;
+}
 
 /* ───────────── Proposing transactions ───────────── */
 

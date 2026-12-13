@@ -1,6 +1,5 @@
 import "server-only";
-import { groq } from "@ai-sdk/groq";
-import { isStepCount, tool, ToolLoopAgent } from "ai";
+import { gateway, isStepCount, tool, ToolLoopAgent, wrapLanguageModel } from "ai";
 import { z } from "zod";
 import {
   assistantOverview,
@@ -16,6 +15,7 @@ import type { AccountPreferences } from "@myfinancespace/core/preferences";
 import { DRAFT_METHODS } from "@myfinancespace/core/transactions";
 import type { PaymentMethod } from "@myfinancespace/core/types";
 import type { Workspace } from "@myfinancespace/core/workspace";
+import { noPromptTraining, withoutRequestBodies } from "./models";
 
 /**
  * The assistant behind `POST /api/v1/chat` (Article 12). It reads the
@@ -26,16 +26,24 @@ import type { Workspace } from "@myfinancespace/core/workspace";
  */
 
 /**
- * GPT-OSS 120B on Groq: fast enough to answer a spoken sentence in about a
- * second, on the key voice input already uses. ASSISTANT_MODEL overrides it:
- * `groq:<model id>` for another Groq model, or any AI Gateway model id such as
- * `anthropic/claude-haiku-5.5` (which needs paid gateway credit).
+ * MiniMax M3.1 Flash through Vercel AI Gateway, on the key every other AI
+ * feature uses. It is quick, low cost ($0.15 in, $0.60 out per million
+ * tokens), handles tools well in statement imports, and the gateway's free
+ * tier reaches it with no per-minute cap. ASSISTANT_MODEL overrides it with
+ * any AI Gateway model id, such as `anthropic/claude-haiku-5.5` (which needs
+ * paid gateway credit).
+ *
+ * The assistant reads the user's records, so, as in imports, each call goes
+ * only to providers that don't train on prompts, and failed requests are
+ * stripped from errors before anything logs them.
  */
-const DEFAULT_MODEL = "groq:openai/gpt-oss-120b";
+const DEFAULT_MODEL = "minimax/minimax-m3.1-flash";
+
+/** The AI Gateway model id the assistant runs on. */
+export const assistantModelId = () => process.env.ASSISTANT_MODEL?.trim() || DEFAULT_MODEL;
 
 function assistantModel() {
-  const id = process.env.ASSISTANT_MODEL?.trim() || DEFAULT_MODEL;
-  return id.startsWith("groq:") ? groq(id.slice("groq:".length)) : id;
+  return wrapLanguageModel({ model: gateway.languageModel(assistantModelId()), middleware: [noPromptTraining, withoutRequestBodies] });
 }
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD.");
@@ -138,7 +146,7 @@ export function createAssistant(ws: Workspace, context: { name: string; preferen
     model: assistantModel(),
     instructions: instructions(ws, context),
     stopWhen: isStepCount(6),
-    // Short answers and forms need little; a cap also keeps each call inside Groq's tokens-per-minute allowance.
+    // Short answers and forms need little, and a cap bounds what a runaway reply costs.
     maxOutputTokens: 1500,
     // A little thought is enough to fill in a form, and much faster.
     reasoning: "low",

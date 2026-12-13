@@ -5,7 +5,7 @@
  */
 import type { NumberSystem } from "./format";
 import { IMPORT_DECISION_MODELS, IMPORT_DEFAULT_DECISION_MODEL, IMPORT_DEFAULT_MODEL, IMPORT_MODELS } from "./import-models";
-import { TRANSCRIPTION_DEFAULT_MODEL, TRANSCRIPTION_MODELS } from "./transcription";
+import { TRANSCRIPTION_DEFAULT_MODEL, transcriptionModel } from "./transcription";
 
 export interface AccountPreferences {
   numberSystem: NumberSystem;
@@ -16,7 +16,7 @@ export interface AccountPreferences {
   budgetAlertAt: number;
   defaultTxnPeriod: "month" | "90d" | "fy" | "all";
   showPaise: boolean;
-  /** An AI Gateway model id from TRANSCRIPTION_MODELS. */
+  /** An AI Gateway model id from TRANSCRIPTION_MODELS, or an older id from REPLACED_TRANSCRIPTION_MODELS, which stands for its replacement. */
   transcriptionModel: string;
   /** The model that runs statement imports, an AI Gateway id from IMPORT_MODELS. */
   importModel: string;
@@ -48,7 +48,8 @@ const PREFERENCE_CHOICES: { [K in keyof AccountPreferences]: (v: unknown) => boo
   budgetAlertAt: (v) => Number.isInteger(v) && (v as number) > 0 && (v as number) <= 200,
   defaultTxnPeriod: (v) => v === "month" || v === "90d" || v === "fy" || v === "all",
   showPaise: (v) => typeof v === "boolean",
-  transcriptionModel: (v) => typeof v === "string" && TRANSCRIPTION_MODELS.some((m) => m.id === v),
+  // Replaced ids stay valid, so an older app that sends one is not refused (Article 5).
+  transcriptionModel: (v) => typeof v === "string" && transcriptionModel(v) !== undefined,
   importModel: (v) => typeof v === "string" && IMPORT_MODELS.some((m) => m.id === v),
   importDecisionModel: (v) => typeof v === "string" && IMPORT_DECISION_MODELS.some((m) => m.id === v),
 };

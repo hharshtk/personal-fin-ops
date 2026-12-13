@@ -1,34 +1,26 @@
-import { groq } from "@ai-sdk/groq";
 import { NoTranscriptGeneratedError, transcribe } from "ai";
 import { apiError, requireUser } from "@/server/api";
 import {
-  estimateTranscriptionCost,
-  GEMINI_TRANSCRIBE_MODEL_ID,
   TRANSCRIPTION_AUDIO_FIELD,
   TRANSCRIPTION_DEFAULT_MODEL,
   TRANSCRIPTION_MAX_BYTES,
   TRANSCRIPTION_MODEL_FIELD,
-  TRANSCRIPTION_MODELS,
   transcriptionModel,
   validateTranscriptionAudio,
   type Transcription,
   type TranscriptionErrorCode,
   type TranscriptionModel,
-  type TranscriptionService,
 } from "@myfinancespace/core/transcription";
 
 /** Room for multipart boundaries and headers around the clip itself. */
 const FORM_OVERHEAD_BYTES = 16 * 1024;
 
 /**
- * Whether this server can call each service. AI Gateway authenticates with
- * AI_GATEWAY_API_KEY locally or Vercel OIDC when deployed, so it is assumed
- * available; Groq needs GROQ_API_KEY.
+ * Stands in when the chosen model fails. On AI Gateway's free tier each
+ * transcription model takes 5 requests a minute, so a quick run of voice
+ * commands can find one busy; a model from another provider usually isn't.
  */
-const configured: Record<TranscriptionService, () => boolean> = {
-  "ai-gateway": () => true,
-  groq: () => Boolean(process.env.GROQ_API_KEY),
-};
+const STAND_INS = [TRANSCRIPTION_DEFAULT_MODEL, "google/gemini-transcribe-1"];
 
 const failures: Record<TranscriptionErrorCode, { status: number; message: string }> = {
   invalid_request: { status: 400, message: `Send multipart/form-data with an "${TRANSCRIPTION_AUDIO_FIELD}" file field.` },
@@ -38,6 +30,7 @@ const failures: Record<TranscriptionErrorCode, { status: number; message: string
   model_unsupported: { status: 400, message: `"${TRANSCRIPTION_MODEL_FIELD}" must be one of the supported transcription model ids.` },
   model_unavailable: { status: 503, message: "This server isn't set up for that transcription model. Choose another." },
   no_speech: { status: 422, message: "No speech was found in the audio." },
+  rate_limited: { status: 429, message: "The speech models are at their limit for this minute. Wait a minute, then try again." },
   transcription_failed: { status: 502, message: "The speech service couldn't transcribe the audio. Try again." },
 };
 
@@ -46,45 +39,33 @@ function fail(code: TranscriptionErrorCode) {
   return apiError(status, code, message);
 }
 
-/** The requested model, or the default when none is named (falling back to the first model this server can run). */
-function pickModel(requested: FormDataEntryValue | null): TranscriptionModel | TranscriptionErrorCode {
-  if (typeof requested === "string" && requested) {
-    const model = transcriptionModel(requested);
-    if (!model) return "model_unsupported";
-    return configured[model.service]() ? model : "model_unavailable";
+/** The gateway refused the call for its requests-a-minute limit. */
+function rateLimited(error: unknown): boolean {
+  for (let e = error, depth = 0; e instanceof Error && depth < 4; e = e.cause, depth++) {
+    if ((e as { statusCode?: unknown }).statusCode === 429 || /rate limit/i.test(e.message)) return true;
   }
-  const fallback = [transcriptionModel(TRANSCRIPTION_DEFAULT_MODEL), ...TRANSCRIPTION_MODELS];
-  return fallback.find((model) => model && configured[model.service]()) ?? "model_unavailable";
+  return false;
 }
 
-async function run(model: TranscriptionModel, audio: Uint8Array, abortSignal: AbortSignal) {
-  if (model.service === "groq") {
-    // verbose_json returns the clip's duration, which the cost estimate needs.
-    const result = await transcribe({
-      model: groq.transcription(model.serviceModel),
-      audio,
-      abortSignal,
-      providerOptions: { groq: { responseFormat: "verbose_json" } },
-    });
-    const estimatedCost = result.durationInSeconds === undefined ? undefined : estimateTranscriptionCost(model, result.durationInSeconds);
-    return { text: result.text, ...(estimatedCost && { estimatedCost }) };
-  }
-
-  return viaGateway(model.serviceModel, audio, abortSignal);
-}
-
-/** A model on the AI Gateway, which reports what it billed and, for some models, the language it heard. */
-async function viaGateway(serviceModel: string, audio: Uint8Array, abortSignal: AbortSignal) {
-  const result = await transcribe({ model: serviceModel, audio, abortSignal });
+/** One clip through AI Gateway, which reports what it billed and, for some models, the language it heard. */
+async function run(model: TranscriptionModel, audio: Uint8Array, abortSignal: AbortSignal): Promise<Transcription> {
+  // No retries: the gateway asks for a minute's wait on a rate limit, and a stand-in answers sooner.
+  const result = await transcribe({ model: model.id, audio, abortSignal, maxRetries: 0 });
   const cost = result.providerMetadata?.gateway?.cost;
   return {
-    text: result.text,
+    text: result.text.trim(),
+    model: model.id,
     ...(result.language && { languageCodes: [result.language] }),
     ...(typeof cost === "string" && { cost: { amount: cost, currency: "USD" } }),
   };
 }
 
-/** transcriptions.create. Signed-in users only, because every call spends AI credit. */
+/** Logs the name and message only: SDK errors carry the request body, which is the audio itself. */
+function logFailure(model: TranscriptionModel, error: unknown) {
+  console.error(`transcriptions.create failed (${model.id}):`, error instanceof Error ? `${error.name}: ${error.message}` : error);
+}
+
+/** transcriptions.create. Signed-in users only, because every call spends AI Gateway credit. */
 export async function POST(request: Request) {
   const user = await requireUser(request);
   if (user instanceof Response) return user;
@@ -105,24 +86,28 @@ export async function POST(request: Request) {
   if (invalid) return fail(invalid);
 
   const requested = form.get(TRANSCRIPTION_MODEL_FIELD);
-  const model = requested === GEMINI_TRANSCRIBE_MODEL_ID ? { id: requested } : pickModel(requested);
-  if (typeof model === "string") return fail(model);
+  const model = transcriptionModel(typeof requested === "string" && requested ? requested : TRANSCRIPTION_DEFAULT_MODEL);
+  if (!model) return fail("model_unsupported");
+  const standIn = transcriptionModel(STAND_INS.find((id) => id !== model.id)!)!;
 
+  const bytes = new Uint8Array(await audio.arrayBuffer());
+  let current = model;
+  let result: Transcription;
   try {
-    const bytes = new Uint8Array(await audio.arrayBuffer());
-    // Gemini Transcribe, which only the transcription test page offers, is on the AI Gateway too.
-    const result: Omit<Transcription, "model"> = "service" in model ? await run(model, bytes, request.signal) : await viaGateway(GEMINI_TRANSCRIBE_MODEL_ID, bytes, request.signal);
-    const { text, ...metadata } = result;
-    const transcript = text.trim();
-    if (!transcript) return fail("no_speech");
-    return Response.json(
-      { text: transcript, model: model.id, ...metadata } satisfies Transcription,
-      { headers: { "Cache-Control": "no-store" } },
-    );
+    try {
+      result = await run(model, bytes, request.signal);
+    } catch (error) {
+      if (NoTranscriptGeneratedError.isInstance(error) || request.signal.aborted) throw error;
+      logFailure(model, error);
+      current = standIn;
+      result = await run(standIn, bytes, request.signal);
+    }
   } catch (error) {
     if (NoTranscriptGeneratedError.isInstance(error)) return fail("no_speech");
-    // Log the name and message only: SDK errors carry the request body, which is the audio itself.
-    console.error(`transcriptions.create failed (${model.id}):`, error instanceof Error ? `${error.name}: ${error.message}` : error);
-    return fail("transcription_failed");
+    logFailure(current, error);
+    return fail(rateLimited(error) ? "rate_limited" : "transcription_failed");
   }
+
+  if (!result.text) return fail("no_speech");
+  return Response.json(result, { headers: { "Cache-Control": "no-store" } });
 }

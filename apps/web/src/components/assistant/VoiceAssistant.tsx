@@ -7,6 +7,7 @@ import type { ProposalOutcome } from "@myfinancespace/core/assistant";
 import { dictationMessage, useDictation } from "@/components/chat/useDictation";
 import { cx } from "@/components/ui/cx";
 import { usePrefs, useUI, type VoiceRequest } from "@/components/workspace/state";
+import { DevUsage, SHOW_DEV_USAGE, type ClipUsage } from "./DevUsage";
 import { ProposalForm } from "./ProposalForm";
 import { enterIsTaken, spaceStartsVoice } from "./keys";
 import { assistantTransport, lookupLabels, openProposals, type AssistantMessage, type ProposalPart } from "./messages";
@@ -50,7 +51,12 @@ export function VoiceAssistant({ request }: { request: VoiceRequest }) {
   const { messages, status, error, addToolOutput, sendMessage } = chat;
   const busy = status === "submitted" || status === "streaming";
 
-  const dictation = useDictation((result) => void ask(result.text));
+  /** The last clip's model, timing and cost, for the development panel. */
+  const [clip, setClip] = useState<ClipUsage | null>(null);
+  const dictation = useDictation((transcription, { durationMs, requestMs }) => {
+    setClip({ transcription, chosenModel: prefs.transcriptionModel, durationMs, requestMs });
+    void ask(transcription.text);
+  });
   const listening = dictation.state === "starting" || dictation.state === "recording";
 
   async function ask(text: string) {
@@ -65,6 +71,7 @@ export function VoiceAssistant({ request }: { request: VoiceRequest }) {
   function listen() {
     if (busy || dictation.state !== "idle") return;
     setQuiet(false);
+    setClip(null);
     chat.clearError();
     void dictation.start(prefs.transcriptionModel);
   }
@@ -269,6 +276,8 @@ export function VoiceAssistant({ request }: { request: VoiceRequest }) {
             <span className="kbd">Esc</span> close
           </span>
         </p>
+
+        {SHOW_DEV_USAGE && <DevUsage chosenVoiceModel={prefs.transcriptionModel} clip={clip} dictation={dictation.state} reply={reply?.metadata} answering={busy} />}
       </div>
     </dialog>
   );

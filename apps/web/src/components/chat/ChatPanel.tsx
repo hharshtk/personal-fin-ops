@@ -278,19 +278,9 @@ export function ChatPanel({ id, open, dockClassName, onClose }: {
           {dictation.error && (
             <p role="alert" className="mb-2 text-sm text-ink-2">{dictationMessage(dictation.error)}</p>
           )}
-          {!dictating && !dictation.error && lastClip && (lastClip.cost || lastClip.estimatedCost) && (
+          {!dictating && !dictation.error && lastClip?.cost && (
             <p className="mb-2 text-xs text-ink-3">
-              {lastClip.cost && (
-                <>
-                  Last clip cost <span className="num text-ink-2">{formatUsd(lastClip.cost.amount)}</span> to transcribe with {clipModelName}.
-                </>
-              )}
-              {!lastClip.cost && lastClip.estimatedCost && (
-                <>
-                  Last clip cost about <span className="num text-ink-2">{formatUsd(lastClip.estimatedCost.amount)}</span> with {clipModelName} at list price
-                  {clipModel?.freePlan ? `, or free on ${clipModel.provider}’s free plan.` : "."}
-                </>
-              )}
+              Last clip cost <span className="num text-ink-2">{formatUsd(lastClip.cost.amount)}</span> to transcribe with {clipModelName}.
             </p>
           )}
           <form onSubmit={submit} className={cx("flex items-end gap-2 rounded-md border border-rule-2 bg-paper-2 p-1.5 focus-within:border-pen", dictating && "border-pen")}>

@@ -38,6 +38,7 @@ const errorMessages: Record<string, string> = {
   audio_too_large: "That recording is too long to transcribe.",
   audio_unsupported_type: "This browser records audio in a format the speech service can’t read.",
   no_speech: "No speech was heard. Try again a little closer to the microphone.",
+  rate_limited: "Voice input has reached its limit for this minute. Wait a minute, then try again.",
   model_unsupported: "That transcription model isn’t available. Choose another in Settings.",
   model_unavailable: "That transcription model isn’t set up on this server. Choose another in Settings.",
 };
@@ -98,18 +99,16 @@ function readMoney(value: unknown): PreciseMoney | undefined {
   return typeof amount === "string" && typeof currency === "string" ? { amount, currency } : undefined;
 }
 
-/** Reads a 200 response defensively: text is required, costs only if well formed. */
+/** Reads a 200 response defensively: text is required, the cost only if well formed. */
 function readTranscription(payload: unknown, model: string): Transcription | null {
   if (typeof payload !== "object" || payload === null || !("text" in payload) || typeof payload.text !== "string") return null;
   const fields = payload as Record<string, unknown>;
   const result: Transcription = { text: payload.text, model: typeof fields.model === "string" ? fields.model : model };
   const cost = readMoney(fields.cost);
-  const estimatedCost = readMoney(fields.estimatedCost);
   if (Array.isArray(fields.languageCodes)) {
     result.languageCodes = fields.languageCodes.filter((value): value is string => typeof value === "string");
   }
   if (cost) result.cost = cost;
-  if (estimatedCost) result.estimatedCost = estimatedCost;
   return result;
 }
 

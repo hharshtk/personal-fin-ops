@@ -1,8 +1,9 @@
-import { convertToModelMessages, createUIMessageStreamResponse, safeValidateUIMessages, toUIMessageStream, type UIMessage } from "ai";
+import { convertToModelMessages, createUIMessageStreamResponse, safeValidateUIMessages, toUIMessageStream, type TextStreamPart, type ToolSet, type UIMessage } from "ai";
+import type { AssistantReplyMetadata } from "@myfinancespace/core/assistant";
 import { DEFAULT_ACCOUNT_PREFERENCES } from "@myfinancespace/core/preferences";
 import { createWorkspace } from "@myfinancespace/core/workspace";
 import { apiError, failure, readJson } from "@/server/api";
-import { createAssistant } from "@/server/assistant";
+import { assistantModelId, createAssistant } from "@/server/assistant";
 import { caller } from "@/server/records";
 
 /** A spoken sentence takes a second or two; a question that looks through months of records, longer. */
@@ -11,6 +12,49 @@ export const maxDuration = 60;
 /** A long conversation, with room to spare. Older messages than this aren't sent to the model. */
 const MAX_MESSAGES = 40;
 const MAX_BODY_BYTES = 512 * 1024;
+
+/**
+ * Reports the reply's model when it starts, and when it ends what its model
+ * calls used and cost (`AssistantReplyMetadata`). AI Gateway reports each
+ * call's host and bill with that call's end.
+ */
+function replyMetadata(model: string) {
+  let startedAt = performance.now();
+  let steps = 0;
+  let cost: number | undefined;
+  let provider: string | undefined;
+  return ({ part }: { part: TextStreamPart<ToolSet> }): AssistantReplyMetadata | undefined => {
+    if (part.type === "start") {
+      startedAt = performance.now();
+      return { model };
+    }
+    if (part.type === "finish-step") {
+      steps++;
+      const gateway = part.providerMetadata?.gateway as { cost?: unknown; routing?: { finalProvider?: unknown } } | undefined;
+      const billed = Number(gateway?.cost);
+      if (typeof gateway?.cost === "string" && Number.isFinite(billed)) cost = (cost ?? 0) + billed;
+      if (typeof gateway?.routing?.finalProvider === "string") provider = gateway.routing.finalProvider;
+      return undefined;
+    }
+    if (part.type !== "finish") return undefined;
+    const usage = part.totalUsage;
+    return {
+      model,
+      ...(provider && { provider }),
+      steps,
+      usage: {
+        inputTokens: usage.inputTokens,
+        cachedInputTokens: usage.inputTokenDetails?.cacheReadTokens,
+        outputTokens: usage.outputTokens,
+        reasoningTokens: usage.outputTokenDetails?.reasoningTokens,
+        totalTokens: usage.totalTokens,
+      },
+      // Sub-cent sums: ten places keep every digit the gateway reports.
+      ...(cost !== undefined && { cost: { amount: cost.toFixed(10).replace(/\.?0+$/, ""), currency: "USD" } }),
+      durationMs: Math.round(performance.now() - startedAt),
+    };
+  };
+}
 
 /** The latest `MAX_MESSAGES`, starting at a message from the user, as models require. */
 function recent(messages: UIMessage[]): UIMessage[] {
@@ -24,7 +68,8 @@ function recent(messages: UIMessage[]): UIMessage[] {
  * UI message stream format (Article 12). The body is `{ messages }`, the
  * conversation as UI messages. Signed-in users only, because every call
  * spends AI credit; the assistant reads only the caller's own records. See
- * `@myfinancespace/core/assistant` for its tools and what they return.
+ * `@myfinancespace/core/assistant` for its tools and what they return, and
+ * for the reply's metadata (`AssistantReplyMetadata`).
  */
 export async function POST(request: Request) {
   const c = await caller(request);
@@ -54,6 +99,7 @@ export async function POST(request: Request) {
       stream: result.stream,
       tools: assistant.tools,
       originalMessages: messages,
+      messageMetadata: replyMetadata(assistantModelId()),
       onError: (error) => {
         // Name and message only: provider errors can carry the request, which holds the user's records.
         console.error("chat.send failed:", error instanceof Error ? `${error.name}: ${error.message}` : error);
